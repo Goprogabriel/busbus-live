@@ -1,6 +1,6 @@
 import { db } from './db';
 import { useState } from 'react';
-import { ArrowRight, ArrowUpRight, CalendarDays, ClipboardList, Globe, UserRound, Users } from 'lucide-react';
+import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { availabilityLabel, date, unwrap, type Application, type Season, type Site } from '../api';
 import { Dialog, Empty, Notice, StatusBadge, useAction, useQuery } from './ui';
 
@@ -14,7 +14,7 @@ type Stats = {
 
 function IntakeSummary({ site, liveYear, children }: { site: Site; liveYear?: number; children: React.ReactNode }) {
   return <section className="panel intake-summary">
-    <span className="intake-icon"><Globe size={23} aria-hidden /></span>
+    <span className={'status-dot' + (site.accepting && site.live_version ? ' is-open' : '')} aria-hidden />
     <div><h2>{!site.live_version ? 'Ingen formular på forsiden' : site.accepting ? 'Forsiden modtager ansøgninger' : 'Forsiden er lukket for ansøgninger'}</h2>
       <p>{liveYear ? 'Offentlig formular for ' + liveYear : 'Udgiv en version i formularbyggeren, når den er klar.'}</p></div>
     <div className="summary-actions">{children}</div>
@@ -38,7 +38,6 @@ export function WaitingLists({ season, site, liveYear, refresh }: { season: Seas
         {(['minor', 'adult'] as const).map(category => {
           const open = season[category] === 'open';
           return <section className="panel waiting-panel" key={category}>
-            <span className="metric-icon">{category === 'minor' ? <UserRound size={20} aria-hidden /> : <Users size={20} aria-hidden />}</span>
             <div><h3>{category === 'minor' ? 'Under 18 ved festivalstart' : '18 år og derover ved festivalstart'}</h3>
               <span className={'badge ' + (open ? 'badge-good' : 'badge-warm')}>{availabilityLabel[season[category]]}</span></div>
             <button type="button" className="button secondary small" disabled={action.busy} onClick={() => void action.run(async () => {
@@ -67,10 +66,10 @@ export default function Overview({ season, site, liveYear, counter }: {
   const { data: stats, error, loading } = useQuery(async () =>
     unwrap(await db.rpc('busbuds_dashboard', { selected_year: season.year })) as Stats, [season.year, counter]);
   const cards = stats ? [
-    { label: 'Ansøgninger i alt', value: stats.total, detail: stats.minor + ' under 18 · ' + stats.adult + ' på 18+', icon: ClipboardList },
-    { label: 'De seneste 7 dage', value: stats.last_seven, detail: stats.today + ' ansøgninger i dag', icon: CalendarDays },
-    { label: 'Ansøgere i grupper', value: stats.in_group, detail: stats.unique_groups + ' grupper · ' + stats.individual + ' alene', icon: Users },
-    { label: 'Med frivilligerfaring', value: stats.experienced, detail: stats.inexperienced + ' uden · ' + stats.unknown_experience + ' uoplyst', icon: UserRound },
+    { label: 'Ansøgninger i alt', value: stats.total, detail: stats.minor + ' under 18 · ' + stats.adult + ' på 18+' },
+    { label: 'De seneste 7 dage', value: stats.last_seven, detail: stats.today + ' ansøgninger i dag' },
+    { label: 'Ansøgere i grupper', value: stats.in_group, detail: stats.unique_groups + ' grupper · ' + stats.individual + ' alene' },
+    { label: 'Med frivilligerfaring', value: stats.experienced, detail: stats.inexperienced + ' uden · ' + stats.unknown_experience + ' uoplyst' },
   ] : [];
   const max = Math.max(1, ...(stats?.daily.map(item => item.count) ?? []));
   return <>
@@ -83,8 +82,8 @@ export default function Overview({ season, site, liveYear, counter }: {
     {error && <Notice error>{error}</Notice>}
     {loading && !stats && <div role="status" className="empty">Henter statistik…</div>}
     {stats && <>
-      <div className="panel metrics">{cards.map(({ label, value, detail, icon: Icon }) => <section className="metric" key={label}>
-        <h2><Icon size={17} aria-hidden />{label}</h2><strong>{value.toLocaleString('da-DK')}</strong><p>{detail}</p>
+      <div className="panel metrics">{cards.map(({ label, value, detail }) => <section className="metric" key={label}>
+        <h2>{label}</h2><strong>{value.toLocaleString('da-DK')}</strong><p>{detail}</p>
       </section>)}</div>
       <div className="dashboard-row">
         <section className="panel chart-panel"><div className="panel-heading"><div><h2>Besvarelser pr. dag</h2><p>De seneste 14 dage</p></div></div>

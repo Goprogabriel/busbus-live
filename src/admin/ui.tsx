@@ -3,7 +3,10 @@ import { AlertCircle, X } from 'lucide-react';
 import { statusLabel, type Status } from '../api';
 
 export function StatusBadge({ status }: { status: Status }) {
-  const tone = status === 'accepted' ? ' badge-good' : status === 'rejected' || status === 'withdrawn' ? ' badge-warm' : '';
+  const tone = {
+    new: ' badge-info', review: ' badge-warm', waitlisted: ' badge-muted', accepted: ' badge-good',
+    rejected: ' badge-danger', withdrawn: ' badge-muted', archived: ' badge-muted',
+  }[status];
   return <span className={'badge' + tone}>{statusLabel[status]}</span>;
 }
 

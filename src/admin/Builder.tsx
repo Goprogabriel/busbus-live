@@ -1,6 +1,6 @@
 import { db } from './db';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Eye, GitBranch, Globe, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Eye, GitBranch, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { FormExperience } from '../PublicForm';
 import { date, outcomeLabel, unwrap, type Season, type Site, type Version } from '../api';
 import { example } from '../example';
@@ -105,7 +105,7 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
       </button>}
     </header>
     <section className="panel builder-live-summary" aria-label="Aktiv formular">
-      <span className="metric-icon"><Globe size={20} aria-hidden /></span>
+      <span className={'status-dot' + (live && site.accepting ? ' is-open' : '')} aria-hidden />
       <div><h2>{live ? 'Forsiden viser formularen for ' + live.season_year : 'Ingen formular på forsiden'}</h2>
         <p>{live?.published_at ? 'Udgivet ' + date(live.published_at) + ' · ' + (site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger')
           : 'Vælg en udgivet formular, når den er klar.'}</p></div>
