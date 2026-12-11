@@ -93,11 +93,11 @@ Replace the example privacy notice and review the configured retention with Busb
 
 ## Annual workflow
 
-1. Open **Formularbygger** and choose **Kopiér til kladde**. Pick a source version and enter the new festival year.
-2. Fill in Danish and English copy on the draft. The content editor has separate text inputs for each language. Configure contact fields, front-page copy, review copy and all four outcomes in the draft. Use the preview language menu, choose the phone or desktop layout, or select **Test flowet** to answer the draft.
+1. Open **Formularbygger** and choose **Ny kladde**. Pick a source version or template and enter the festival year.
+2. Select a step to edit it. Use **Dansk** and **English** to edit one language at a time. Select **Forhåndsvis** to see the current step, or **Hele formularen** to walk through the draft from the beginning.
 3. Drag the handle to reorder steps. Arrow buttons offer keyboard and touch reordering. The flow list shows the source question for every branch. A step that depends on an earlier answer stays after its source.
 4. In **Indstillinger**, set **Festivalens første dag** for the selected year. The 2027 default is 26 June.
-5. Save the draft, publish a version, or publish and select it for the front page. To restore an old version, copy it into a new draft and publish the copy.
+5. Save the draft with **Gem kladde**. Choose **Udgiv** and decide whether the version should also appear on the front page. To restore an old version, copy it into a new draft and publish the copy.
 6. On **Ventelister**, verify the two age categories and use **Åbn for ansøgninger**. A full category still accepts applications and gives its own receipt. Administrative applicant statuses are separate from availability.
 
 Forms use stable field and option IDs. Published snapshots are immutable and existing applications retain their version. Existing sessions keep their version until the session expires. Dates and the dashboard's chart use Europe/Copenhagen. Group names match by case and whitespace. Other variations are merged manually while retaining the submitted names. The group timing metric measures elapsed time between successive applications within a group.
