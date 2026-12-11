@@ -1,19 +1,20 @@
 import { db } from './db';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDownToLine, ArrowUpRight, CalendarDays, ChevronRight, ClipboardList, GitBranch, Inbox, LayoutGrid, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings2, Users } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpRight, BarChart3, ClipboardList, GitBranch, Inbox, LayoutGrid, LogOut, Menu, Settings2, Users } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { Brand } from '../PublicForm';
 import { date, unwrap, type Season, type Site, type Version } from '../api';
 import Overview, { WaitingLists } from './Overview';
 import Applications, { ApplicationDetail } from './Applications';
 import Groups from './Groups';
+import Responses from './Responses';
 import { Builder } from './Builder';
 import { Dialog, Empty, Notice, useAction, useQuery } from './ui';
 import './admin.css';
 
 const navigation = [
   { label: '', items: [{ id: 'overview', name: 'Overblik', icon: LayoutGrid }] },
-  { label: 'Deltagere', items: [{ id: 'applications', name: 'Ansøgninger', icon: Inbox }, { id: 'groups', name: 'Grupper', icon: Users }] },
+  { label: 'Deltagere', items: [{ id: 'applications', name: 'Ansøgninger', icon: Inbox }, { id: 'answers', name: 'Svar', icon: BarChart3 }, { id: 'groups', name: 'Grupper', icon: Users }] },
   { label: 'Formular', items: [
     { id: 'builder', name: 'Formularbygger', icon: GitBranch },
     { id: 'completion', name: 'Kvitteringer', icon: ArrowDownToLine },
@@ -99,7 +100,7 @@ function Workspace({ route, email }: { route: string; email: string }) {
   const [temporaryYear, setTemporaryYear] = useState<number>();
   const [builderVisit, resetBuilder] = useState(0);
   const builderDirty = useRef(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [folded, setFolded] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const refresh = () => bump(value => value + 1);
   const rawPage = route.split('?')[0].split('/')[2];
@@ -132,6 +133,12 @@ function Workspace({ route, email }: { route: string; email: string }) {
     window.scrollTo(0, 0);
   }, [route]);
   useEffect(() => {
+    const update = () => setFolded(current => current ? window.scrollY > 8 : window.scrollY > 56);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
+  useEffect(() => {
     if (!drawer) return;
     const desktop = window.matchMedia('(min-width: 951px)');
     const closeOnDesktop = (event: MediaQueryListEvent) => { if (event.matches) setDrawer(false); };
@@ -139,37 +146,42 @@ function Workspace({ route, email }: { route: string; email: string }) {
     return () => desktop.removeEventListener('change', closeOnDesktop);
   }, [drawer]);
 
-  return <div className={'admin-shell' + (collapsed ? ' is-collapsed' : '')}>
-    <aside className="sidebar">
-      <div className="sidebar-title"><a href="#/admin" aria-label="Busbuds overblik"><Brand /></a><button type="button" className="icon-btn sidebar-toggle" aria-label={collapsed ? 'Udvid sidepanel' : 'Skjul sidepanel'} title={collapsed ? 'Udvid sidepanel' : 'Skjul sidepanel'} onClick={() => setCollapsed(!collapsed)}>
-        {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
-      </button></div>
-      <AdminNavigation page={page.id} email={email} />
-    </aside>
+  const yearSelect = <label className="year-select"><span>Festivalår</span><select aria-label="Festivalår" value={editingForm && temporaryYear ? temporaryYear : season.year} onChange={event => {
+    if (editingForm && builderDirty.current && !window.confirm('Skift festivalår, og kassér de ændringer, du ikke har gemt?')) return;
+    setTemporaryYear(undefined);
+    if (editingForm) resetBuilder(value => value + 1);
+    selectYear(Number(event.target.value));
+    if (page.id === 'applications' && (id || query.has('group'))) location.hash = '#/admin/applications';
+  }}>{years.map(year => <option key={year} value={year}>{year}</option>)}
+    {editingForm && temporaryYear && !years.includes(temporaryYear) && <option value={temporaryYear}>{temporaryYear} (kladde)</option>}
+  </select></label>;
+
+  return <div className={'admin-shell' + (folded ? ' is-folded' : '')}>
+    <header className="admin-header">
+      <div className="admin-header-inner">
+        <button className="icon-btn mobile-menu" type="button" aria-label="Åbn navigation" aria-haspopup="dialog" onClick={() => setDrawer(true)}><Menu size={22} /></button>
+        <a href="#/admin" className="header-brand" aria-label="Busbuds overblik"><Brand /></a>
+        <nav className="top-nav" aria-label="Administration">{navigation.map((section, index) => <div className="top-nav-group" key={section.items[0].id}>
+          {index > 0 && <span className="top-nav-divider" aria-hidden />}
+          {section.items.map(tab => <a key={tab.id} href={'#/admin/' + tab.id} aria-current={tab.id === page.id ? 'page' : undefined} title={tab.name}>
+            <tab.icon size={17} aria-hidden /><span>{tab.name}</span></a>)}
+        </div>)}</nav>
+        <span className="mobile-title">{page.name}</span>
+        <div className="header-tools">
+          {data && <a className="intake-pill" href="#/admin/waiting" title="Åbning og ventelister"><span className={'status-dot' + (site.accepting ? ' is-open' : '')} /><span>{site.accepting ? 'Åben for ansøgninger' : 'Lukket for ansøgninger'}</span></a>}
+          {yearSelect}
+          <a className="header-icon" href="./" target="_blank" rel="noreferrer" aria-label="Offentlig formular" title="Offentlig formular"><ArrowUpRight size={18} aria-hidden /></a>
+          <div className="header-account">
+            <span className="avatar" title={email} aria-hidden>{email.slice(0, 2).toUpperCase() || 'BB'}</span>
+            <button type="button" className="header-icon" onClick={() => void db.auth.signOut()} aria-label="Log ud" title="Log ud"><LogOut size={17} aria-hidden /></button>
+          </div>
+        </div>
+      </div>
+    </header>
     {drawer && <Dialog title="Busbuds" className="admin-drawer" close={() => setDrawer(false)}>
       <AdminNavigation page={page.id} email={email} close={() => setDrawer(false)} />
     </Dialog>}
     <div className="admin-main">
-      <header className="topbar">
-        <div className="topbar-title">
-          <button className="icon-btn mobile-menu" type="button" aria-label="Åbn navigation" aria-haspopup="dialog" onClick={() => setDrawer(true)}><Menu size={22} /></button>
-          <a href="#/admin" className="topbar-home">Administration</a>
-          <ChevronRight className="topbar-crumb" size={14} aria-hidden />
-          <span className="topbar-crumb">{page.name}</span>
-        </div>
-        <div className="topbar-right">
-          {data && <a className="topbar-status" href="#/admin/waiting"><span className={'status-dot' + (site.accepting ? ' is-open' : '')} />{site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger'}</a>}
-          <label><CalendarDays size={16} aria-hidden /><span>Festivalår</span><select aria-label="Festivalår" value={editingForm && temporaryYear ? temporaryYear : season.year} onChange={event => {
-            if (editingForm && builderDirty.current && !window.confirm('Skift festivalår, og kassér de ændringer, du ikke har gemt?')) return;
-            setTemporaryYear(undefined);
-            if (editingForm) resetBuilder(value => value + 1);
-            selectYear(Number(event.target.value));
-            if (page.id === 'applications' && (id || query.has('group'))) location.hash = '#/admin/applications';
-          }}>{years.map(year => <option key={year} value={year}>{year}</option>)}
-            {editingForm && temporaryYear && !years.includes(temporaryYear) && <option value={temporaryYear}>{temporaryYear} (kladde)</option>}
-          </select></label>
-        </div>
-      </header>
       <main className="workspace">
         {error ? <Notice error>{error}</Notice> : loading && !data ? <Empty title="Henter administrationen…" /> : (() => {
           switch (page.id) {
@@ -180,6 +192,7 @@ function Workspace({ route, email }: { route: string; email: string }) {
               return id && validId.test(id) ? <ApplicationDetail key={id} id={id} revision={revision} refresh={refresh} /> :
                 <Applications key={season.year + group} year={season.year} versions={versions} revision={revision} group={validId.test(group) ? group : ''} refresh={refresh} />;
             }
+            case 'answers': return <Responses key={season.year} year={season.year} versions={versions} revision={revision} />;
             case 'groups': return <Groups key={season.year} year={season.year} revision={revision} refresh={refresh} />;
             case 'builder': case 'completion': return <Builder key={page.id + builderVisit} versions={versions} site={site} season={season.year}
               seasons={data?.seasons ?? []} mode={page.id} refresh={refresh} selectYear={selectYear}

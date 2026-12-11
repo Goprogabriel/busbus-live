@@ -38,6 +38,7 @@ const viewport = [{ width: 1440, height: 900, tag: 'desktop' }, { width: 390, he
 
 async function openAdminPage(page, name, mobile) {
   if (mobile) await page.getByRole('button', { name: 'Åbn navigation' }).click();
+  else await page.locator('.admin-header').hover();
   await page.getByRole('navigation', { name: 'Administration' }).getByRole('link', { name, exact: true }).click();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 }
@@ -130,7 +131,8 @@ try {
       id: '20000000-0000-0000-0000-000000000001', reference: 'BB-2027-101', full_name: 'Eksempel Ansøger',
       email: 'fictional@example.invalid', phone: null, age: 18, age_today: 17, age_at_festival: 18, birth_date: '2009-06-26',
       language: 'da', season_year: 2027, version_id: version.id, original_group_name: group.name, group_id: group.id,
-      category: 'adult', status: 'new', outcome: 'adult_open', created_at: '2026-12-11T08:30:00Z', answers: { age: '2009-06-26' },
+      category: 'adult', status: 'new', outcome: 'adult_open', created_at: '2026-12-11T08:30:00Z',
+      answers: { age: '2009-06-26', participation: true, 'group-name': 'Orange Hold', experience: true, 'experience-details': 'Tre år som frivillig på campingområdet.' },
     };
     const notes = [];
     let searchRequest;
@@ -267,10 +269,10 @@ try {
     await page.getByLabel('Skærm').selectOption('phone');
     await screenshot(page, tag + '-builder-preview');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    await page.getByRole('button', { name: 'Tilbage til redigering', exact: true }).click();
+    await page.getByRole('button', { name: 'Byg', exact: true }).click();
     if (tag === 'mobile') await page.getByRole('button', { name: 'Alle trin', exact: true }).click();
     const formSteps = page.getByRole('navigation', { name: 'Trin i formularen' });
-    await formSteps.getByRole('button', { name: /^Søger du sammen med andre/ }).click();
+    await formSteps.getByRole('button', { name: /^\d+\s*Søger du sammen med andre/ }).click();
     await page.getByRole('button', { name: 'Tilføj næste trin' }).click();
     const addContent = page.getByRole('dialog', { name: 'Tilføj indhold' });
     await addContent.getByText('Indsættes efter “Søger du sammen med andre?”.', { exact: true }).waitFor();
@@ -288,21 +290,25 @@ try {
     await page.getByRole('textbox', { name: 'Svarmulighed 1' }).fill('Morning');
     await page.getByRole('textbox', { name: 'Svarmulighed 2' }).fill('Evening');
     await page.getByRole('button', { name: 'Dansk', exact: true }).click();
-    await page.getByRole('button', { name: 'Logik', exact: true }).click();
     await page.getByRole('button', { name: 'Tilføj regel' }).click();
     await page.getByLabel('Tidligere spørgsmål').selectOption({ label: 'Søger du sammen med andre?' });
     await screenshot(page, tag + '-builder-logic');
-    await page.getByRole('button', { name: 'Indhold', exact: true }).click();
+    await page.getByRole('button', { name: 'Flow', exact: true }).click();
+    await page.getByRole('heading', { name: 'Formularens flow' }).waitFor();
+    await page.locator('.flow-map').getByText('Alle andre springer trinnet over').first().waitFor();
+    await screenshot(page, tag + '-builder-flow');
+    await page.locator('.flow-map').getByRole('button', { name: /Hvilken vagt foretrækker du/ }).click();
+    await newQuestion.waitFor();
     await page.getByRole('button', { name: 'Forhåndsvis', exact: true }).click();
     await page.getByRole('radio', { name: 'Morgen', exact: true }).waitFor();
     await page.getByLabel('Sprog i forhåndsvisning').selectOption('en');
     await page.getByRole('radio', { name: 'Morning', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Tilbage til redigering' }).click();
+    await page.getByRole('button', { name: 'Byg', exact: true }).click();
     await page.getByRole('button', { name: 'Kopiér trin', exact: true }).click();
     await newQuestion.fill('Kopi der slettes');
     await page.getByRole('button', { name: 'Slet trin', exact: true }).click();
     if (tag === 'mobile') await page.getByRole('button', { name: 'Alle trin', exact: true }).click();
-    await formSteps.getByRole('button', { name: /^Hvilken vagt foretrækker du/ }).click();
+    await formSteps.getByRole('button', { name: /^\d+\s*Hvilken vagt foretrækker du/ }).click();
     await page.getByRole('button', { name: 'Tilføj næste trin' }).click();
     await addContent.getByRole('button', { name: 'Information', exact: true }).click();
     await page.getByRole('textbox', { name: 'Overskrift', exact: true }).fill('Mødested');
@@ -333,15 +339,15 @@ try {
       await screenshot(page, tag + '-navigation');
       await page.keyboard.press('Escape');
       await page.getByRole('dialog', { name: 'Busbuds' }).waitFor({ state: 'hidden' });
-    } else {
-      await page.getByRole('button', { name: 'Skjul sidepanel' }).click();
-      await page.getByRole('navigation').getByRole('link', { name: 'Overblik' }).waitFor();
-      await page.getByRole('button', { name: 'Udvid sidepanel' }).click();
     }
     await openAdminPage(page, 'Overblik', tag === 'mobile');
     await page.getByRole('heading', { name: 'Gruppernes svartempo' }).waitFor();
     await page.getByRole('link', { name: /Eksempel Ansøger/ }).waitFor();
     await screenshot(page, tag + '-overview');
+    await openAdminPage(page, 'Svar', tag === 'mobile');
+    await page.getByRole('heading', { name: 'Svar', level: 1 }).waitFor();
+    await page.locator('.answer-card').filter({ hasText: 'Søger du sammen med andre?' }).getByText('100%').first().waitFor();
+    await screenshot(page, tag + '-answers');
     await openAdminPage(page, 'Indstillinger', tag === 'mobile');
     const festivalStart = page.getByLabel('Festivalens første dag');
     assert.equal(await festivalStart.inputValue(), exampleFestivalDate);

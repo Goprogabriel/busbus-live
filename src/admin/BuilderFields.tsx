@@ -1,7 +1,7 @@
-import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, GitBranch, Plus, Trash2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
-  bilingual, isBoolean, isChoice, isInfo, isNumeric, operators, roles, types,
+  bilingual, isBoolean, isChoice, isInfo, isNumeric, operators, roles, say, types,
   type Completion, type Condition, type Copy, type CopyKey, type FieldType, type FormConfig, type Language, type Step, type Value,
 } from '../../supabase/functions/_shared/form.ts';
 
@@ -103,27 +103,93 @@ type StepEditorProps = {
   step: Step; language: Language; onChange: (patch: Partial<Step>) => void;
 };
 
-export function QuestionContent({ step, language, onChange }: StepEditorProps) {
+/** Short, readable description of one rule, e.g. “Søger du sammen med andre? er Ja”. */
+export function describeRule(rule: Condition, steps: Step[], config?: FormConfig) {
+  const source = steps.find(item => item.id === rule.source);
+  const name = source ? source.title.da || typeNames[source.type] : 'Ukendt trin';
+  const value = typeof rule.value === 'boolean' ? (config ? config.copy[rule.value ? 'yes' : 'no'].da : rule.value ? 'Ja' : 'Nej')
+    : source?.options.find(option => option.id === rule.value)?.label.da ?? (rule.value === undefined ? '' : String(rule.value));
+  const verb = { eq: 'er', neq: 'ikke er', gt: 'er over', lt: 'er under', contains: 'indeholder', not_contains: 'ikke indeholder', empty: 'er tomt', not_empty: 'er besvaret', includes: 'inkluderer' }[rule.op];
+  return { name, verb, value };
+}
+
+/** The steps that are shown because this step got a particular answer. */
+function branchesFor(step: Step, dependents: Step[], value: Value) {
+  return dependents.filter(item => item.conditions.some(rule => rule.source === step.id && (rule.op === 'eq' || rule.op === 'includes') && rule.value === value));
+}
+
+function BranchTag({ steps, language }: { steps: Step[]; language: Language }) {
+  if (!steps.length) return null;
+  const names = steps.map(item => say(item.title, language) || typeNames[item.type]).join(', ');
+  return <span className="canvas-branch" title={'Viser: ' + names}><GitBranch size={13} aria-hidden /><span>Viser {names}</span></span>;
+}
+
+export function QuestionCanvas({ step, number, config, dependents, language, onChange }: StepEditorProps & {
+  number: string; config: FormConfig; dependents: Step[];
+}) {
   const information = isInfo(step);
-  const prompt = information ? bilingual('Skriv din overskrift', 'Write your heading') : bilingual('Skriv dit spørgsmål', 'Write your question');
-  return <>
+  const prompt = information ? bilingual('Skriv din overskrift…', 'Write your heading…') : bilingual('Skriv dit spørgsmål…', 'Write your question…');
+  const copy = (key: CopyKey) => say(config.copy[key], language);
+  const help = say(step.help, language);
+  const placeholder = say(step.placeholder, language);
+  const marker = step.type === 'multiple' ? 'canvas-marker square' : step.type === 'select' || step.type === 'search' ? 'canvas-marker number' : 'canvas-marker';
+  let answer: ReactNode = null;
+  if (isChoice(step.type)) answer = <div className="canvas-options">
+    {step.options.map((option, index) => <div className="canvas-option" key={option.id}>
+      <span className={marker} aria-hidden>{marker.endsWith('number') ? index + 1 : ''}</span>
+      <CopyInput title={'Svarmulighed ' + (index + 1)} language={language} value={option.label} hideLabel
+        placeholder={language === 'da' ? 'Svarmulighed ' + (index + 1) : 'Option ' + (index + 1)}
+        change={value => onChange({ options: step.options.map(item => item.id === option.id ? { ...item, label: value } : item) })} />
+      <BranchTag steps={branchesFor(step, dependents, option.id)} language={language} />
+      <button className="icon-btn" aria-label={'Fjern svarmulighed ' + (index + 1)} onClick={() =>
+        onChange({ options: step.options.filter(item => item.id !== option.id) })}><X size={16} aria-hidden /></button>
+    </div>)}
+    <button className="canvas-add-option" disabled={step.options.length >= 30} onClick={() =>
+      onChange({ options: [...step.options, { id: crypto.randomUUID(), label: bilingual() }] })}><Plus size={15} aria-hidden />Tilføj svarmulighed</button>
+  </div>;
+  else if (step.type === 'yesno') answer = <div className="canvas-options">
+    {([true, false] as const).map(value => <div className="canvas-option is-fixed" key={String(value)}>
+      <span className="canvas-marker" aria-hidden /><span className="canvas-option-text">{copy(value ? 'yes' : 'no')}</span>
+      <BranchTag steps={branchesFor(step, dependents, value)} language={language} />
+    </div>)}
+  </div>;
+  else if (step.type === 'checkbox' || step.type === 'consent') answer = <div className="canvas-options">
+    <div className="canvas-option is-fixed"><span className="canvas-marker square" aria-hidden /><span className="canvas-option-text">{say(step.title, language) || '…'}</span>
+      <BranchTag steps={branchesFor(step, dependents, true)} language={language} /></div>
+  </div>;
+  else if (step.type === 'rating') answer = <div className="canvas-scale" aria-hidden>
+    {Array.from({ length: Math.max(0, Math.min(21, (step.max ?? 5) - (step.min ?? 1) + 1)) }, (_, index) => <span key={index}>{(step.min ?? 1) + index}</span>)}
+  </div>;
+  else if (step.type === 'slider') answer = <div className="canvas-slider" aria-hidden><span /><div><small>{step.min ?? 0}</small><small>{step.max ?? 100}</small></div></div>;
+  else if (!information) answer = <div className={'canvas-input' + (step.type === 'long' ? ' is-long' : '')} aria-hidden>
+    {placeholder || { birthdate: 'dd/mm/åååå', date: 'dd/mm/åååå', email: 'navn@eksempel.dk', phone: '+45 12 34 56 78', number: '0', age: '0', long: 'Ansøgerens svar…' }[step.type as string] || 'Ansøgerens svar…'}
+  </div>;
+  return <div className={'question-canvas-card' + (information ? ' is-info' : '')}>
+    <div className="canvas-meta"><span className="canvas-number">{number}</span>
+      <span>{typeNames[step.type]}</span>{!information && step.required && <span className="canvas-required">Skal besvares</span>}</div>
     <div className="question-copy">
-      <CopyInput title={information ? 'Overskrift' : 'Spørgsmål'} language={language} value={step.title} placeholder={prompt[language]}
+      <CopyInput title={information ? 'Overskrift' : 'Spørgsmål'} language={language} value={step.title} placeholder={prompt[language]} hideLabel
         change={value => onChange({ title: value })} className="question-title" heading />
-      <CopyInput title={information ? 'Informationstekst' : 'Forklaring (valgfri)'} language={language} multiline
+      <CopyInput title={information ? 'Informationstekst' : 'Forklaring (valgfri)'} language={language} multiline hideLabel className="question-description"
+        placeholder={information ? (language === 'da' ? 'Skriv teksten, ansøgeren skal læse…' : 'Write the text the applicant reads…') : (language === 'da' ? 'Tilføj en forklaring (valgfri)' : 'Add a description (optional)')}
         value={step.description} change={value => onChange({ description: value })} />
     </div>
-    {isChoice(step.type) && <div className="question-options"><h3>Svarmuligheder</h3>
-      {step.options.map((option, index) => <div className="option-edit" key={option.id}>
-        <CopyInput title={'Svarmulighed ' + (index + 1)} language={language} value={option.label} placeholder={language === 'da' ? 'Skriv en svarmulighed' : 'Enter an answer option'} hideLabel
-          change={value => onChange({ options: step.options.map(item => item.id === option.id ? { ...item, label: value } : item) })} />
-        <button className="icon-btn" aria-label={'Fjern svarmulighed ' + (index + 1)} onClick={() =>
-          onChange({ options: step.options.filter(item => item.id !== option.id) })}><Trash2 size={16} aria-hidden /></button>
-      </div>)}
-      <button className="button secondary small" disabled={step.options.length >= 30} onClick={() =>
-        onChange({ options: [...step.options, { id: crypto.randomUUID(), label: bilingual() }] })}><Plus size={14} aria-hidden />Tilføj svarmulighed</button>
+    {answer}
+    {help && <p className="canvas-help">{help}</p>}
+    <span className="canvas-continue" aria-hidden>{(step.button && say(step.button, language)) || copy('next')}</span>
+  </div>;
+}
+
+export function LogicSummary({ step, dependents, all, onSelect }: { step: Step; dependents: Step[]; all: Step[]; onSelect: (id: string) => void }) {
+  return <div className="logic-summary">
+    {step.conditions.length ? <p><strong>Vises kun når</strong>{step.conditions.map((rule, index) => {
+      const text = describeRule(rule, all);
+      return <span key={index}>{index > 0 && (step.mode === 'and' ? ' og ' : ' eller ')}“{text.name}” {text.verb} {text.value}</span>;
+    })}</p> : <p><strong>Vises for alle</strong>Tilføj en regel nedenfor, hvis trinnet kun skal vises efter bestemte svar.</p>}
+    {dependents.length > 0 && <div><strong>Svaret styrer</strong>
+      <ul>{dependents.map(item => <li key={item.id}><button type="button" className="text-link" onClick={() => onSelect(item.id)}>{item.title.da || typeNames[item.type]}</button></li>)}</ul>
     </div>}
-  </>;
+  </div>;
 }
 
 export function QuestionLogic({ step, dependencies, onChange }: Omit<StepEditorProps, 'language'> & { dependencies: Step[] }) {
@@ -131,9 +197,7 @@ export function QuestionLogic({ step, dependencies, onChange }: Omit<StepEditorP
     onChange({ conditions: step.conditions.map((rule, position) => position === index ? { ...rule, ...patch } : rule) });
   return (
     <section className="question-logic">
-      <h3>Vis trinnet efter bestemte svar</h3>
       {!dependencies.length && !step.conditions.length && <p>Placér et andet spørgsmål før dette trin for at bruge dets svar i en regel.</p>}
-      {dependencies.length > 0 && !step.conditions.length && <p>Trinnet vises for alle, indtil du tilføjer en regel.</p>}
       {step.conditions.length > 1 && <label>Vis trinnet når<select value={step.mode} onChange={event => onChange({ mode: event.target.value as Step['mode'] })}>
         <option value="and">Alle regler passer</option><option value="or">Mindst én regel passer</option>
       </select></label>}
