@@ -1,0 +1,392 @@
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ArrowDownRight, ArrowLeft, ArrowRight, BusFront, Check, ChevronDown, Clock3, Globe2, Heart, Pencil } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { ApplyError, startApplication, submitApplication, type PublicSession, type Submission } from './api';
+import { example } from './example';
+import festival from './assets/festival.webp';
+import { fieldError, isInfo, isNumeric, resolve, safeLink, say, type Answers, type FormConfig, type Language, type Outcome, type Step, type Value } from '../supabase/functions/_shared/form.ts';
+
+export function Brand({ name = 'Busbuds' }: { name?: string }) {
+  return <div className="brand"><span className="brand-mark"><BusFront size={21} strokeWidth={2.2} aria-hidden /></span><span>{name}</span></div>;
+}
+
+function LanguageSelect({ language, onChange, label }: { language: Language; onChange: (language: Language) => void; label: string }) {
+  return <label className="language-select"><Globe2 size={16} aria-hidden /><span className="sr-only">{label}</span>
+    <select value={language} onChange={event => onChange(event.target.value as Language)}>
+      <option value="da" lang="da">Dansk</option><option value="en" lang="en">English</option>
+    </select><ChevronDown size={13} aria-hidden />
+  </label>;
+}
+
+export function displayValue(step: Step, value: Value, config: FormConfig, language: Language): string {
+  const option = (raw: string) => {
+    const found = step.options.find(item => item.id === raw);
+    return found ? say(found.label, language) : raw;
+  };
+  if (typeof value === 'boolean') return say(config.copy[value ? 'yes' : 'no'], language);
+  if (Array.isArray(value)) return value.map(option).join(', ');
+  return typeof value === 'string' ? option(value) : String(value);
+}
+
+function Field({ step, value, config, language, onChange, error, compact = false }: {
+  step: Step; value?: Value; config: FormConfig; language: Language; onChange: (value: Value) => void;
+  error?: string; compact?: boolean;
+}) {
+  const id = useId();
+  const t = (text: keyof FormConfig['copy']) => say(config.copy[text], language);
+  const title = say(step.title, language);
+  const help = say(step.help, language);
+  const placeholder = say(step.placeholder, language);
+  const label = compact ? title : '';
+  const descriptionId = help || error ? id + '-description' : undefined;
+  const inputProps = { id, 'aria-label': title, 'aria-describedby': descriptionId, 'aria-invalid': Boolean(error), 'aria-required': step.required };
+  const ratingMin = step.min ?? 1;
+  const ratingMax = step.max ?? 5;
+  let control;
+  switch (step.type) {
+    case 'info': case 'section': return null;
+    case 'yesno': case 'single': case 'multiple': case 'rating': {
+      const choices = step.type === 'yesno' ? [{ id: true, label: t('yes') }, { id: false, label: t('no') }]
+        : step.type === 'rating' ? Array.from({ length: Math.max(0, Math.min(21, ratingMax - ratingMin + 1)) }, (_, index) => ({ id: ratingMin + index, label: String(ratingMin + index) }))
+        : step.options.map(option => ({ id: option.id, label: say(option.label, language) }));
+      control = <fieldset className={step.type === 'rating' ? 'choices rating-choices' : 'choices'} aria-describedby={descriptionId}>
+        <legend className="sr-only">{title}</legend>
+        {choices.map((choice, index) => {
+          const selected = Array.isArray(value) ? value.includes(String(choice.id)) : value === choice.id;
+          return <label className={'choice' + (selected ? ' selected' : '')} key={String(choice.id)}>
+            <input type={step.type === 'multiple' ? 'checkbox' : 'radio'} name={id} checked={selected} onChange={() => {
+              if (step.type !== 'multiple') onChange(choice.id);
+              else {
+                const before = Array.isArray(value) ? value : [];
+                onChange(selected ? before.filter(item => item !== choice.id) : [...before, String(choice.id)]);
+              }
+            }} />
+            {step.type !== 'rating' && <span className="choice-letter" aria-hidden>{selected ? <Check size={14} /> : index + 1}</span>}{choice.label}
+          </label>;
+        })}
+      </fieldset>;
+      break;
+    }
+    case 'select':
+      control = <select {...inputProps} value={typeof value === 'string' ? value : ''} onChange={event => onChange(event.target.value)}>
+        <option value="">{placeholder || t('choose')}</option>
+        {step.options.map(option => <option key={option.id} value={option.id}>{say(option.label, language)}</option>)}
+      </select>;
+      break;
+    case 'search':
+      control = <SearchChoice key={step.id + language} step={step} value={value} inputProps={inputProps} language={language} placeholder={placeholder || t('choose')} onChange={onChange} />;
+      break;
+    case 'slider': {
+      const current = typeof value === 'number' ? value : step.min ?? 0;
+      control = <div className="slider-control"><output htmlFor={id}>{value ?? '—'}</output>
+        <input {...inputProps} type="range" min={step.min ?? 0} max={step.max ?? 100} step={step.increment ?? 1} value={current}
+          onClick={() => { if (typeof value !== 'number') onChange(current); }} onChange={event => onChange(event.target.valueAsNumber)} />
+        <div><span>{step.min ?? 0}</span><span>{step.max ?? 100}</span></div>
+      </div>;
+      break;
+    }
+    case 'checkbox': case 'consent':
+      control = <label className="check-row"><input {...inputProps} type="checkbox" checked={value === true} onChange={event => onChange(event.target.checked)} />{title}</label>;
+      break;
+    case 'long':
+      control = <textarea {...inputProps} rows={4} placeholder={placeholder} maxLength={step.max ?? 4000} value={typeof value === 'string' ? value : ''} onChange={event => onChange(event.target.value)} />;
+      break;
+    default: {
+      const numeric = isNumeric(step.type);
+      const htmlType = numeric ? 'number' : ({ phone: 'tel', email: 'email', date: 'date' }[step.type as 'phone' | 'email' | 'date'] ?? 'text');
+      const autoComplete = step.role === 'name' ? 'name' : step.type === 'email' ? 'email' : step.type === 'phone' ? 'tel' : undefined;
+      control = <input {...inputProps} type={htmlType} inputMode={numeric ? step.type === 'age' ? 'numeric' : 'decimal' : undefined}
+        autoComplete={autoComplete} min={numeric ? step.min : undefined} max={numeric ? step.max : undefined} step={step.type === 'number' ? 'any' : undefined}
+        maxLength={numeric ? undefined : step.max ?? 254} placeholder={placeholder} value={typeof value === 'number' || typeof value === 'string' ? value : ''}
+        onChange={event => onChange(numeric && Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : event.target.value)} />;
+    }
+  }
+  return <div className="field">
+    {label && !['checkbox', 'consent'].includes(step.type) && <label htmlFor={id}>{label}{!step.required && <small>{t('optional')}</small>}</label>}
+    {compact && say(step.description, language) && <p className="field-help">{say(step.description, language)}</p>}
+    {control}
+    {(help || error) && <div id={descriptionId}>{help && <p className="field-help">{help}</p>}{error && <p role="alert" className="field-error">{error}</p>}</div>}
+  </div>;
+}
+
+function SearchChoice({ step, value, inputProps, language, placeholder, onChange }: {
+  step: Step; value?: Value; inputProps: { id: string; 'aria-label': string }; language: Language; placeholder: string;
+  onChange: (value: Value) => void;
+}) {
+  const selected = step.options.find(option => option.id === value);
+  const [query, setQuery] = useState(selected ? say(selected.label, language) : '');
+  const list = inputProps.id + '-options';
+  return <>
+    <input {...inputProps} type="search" list={list} placeholder={placeholder} value={query} onChange={event => {
+      const text = event.target.value;
+      setQuery(text);
+      const found = step.options.find(option => say(option.label, language) === text);
+      onChange(found?.id ?? '');
+    }} />
+    <datalist id={list}>{step.options.map(option => <option key={option.id} value={say(option.label, language)} />)}</datalist>
+  </>;
+}
+
+type TurnstileApi = {
+  render: (node: HTMLElement, options: Record<string, unknown>) => string;
+  remove: (id: string) => void;
+};
+let widgetScript: Promise<TurnstileApi> | undefined;
+function loadWidget() {
+  if (!widgetScript) {
+    widgetScript = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.onload = () => {
+        const api = (window as Window & { turnstile?: TurnstileApi }).turnstile;
+        if (api) resolve(api);
+        else reject(new Error('Turnstile'));
+      };
+      script.onerror = () => { script.remove(); widgetScript = undefined; reject(new Error('Turnstile')); };
+      document.head.append(script);
+    });
+  }
+  return widgetScript;
+}
+function Challenge({ siteKey, language, onProof }: { siteKey: string; language: Language; onProof: (proof: string) => void }) {
+  const element = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    let widget: string | undefined;
+    let api: TurnstileApi;
+    setError(false);
+    onProof('');
+    loadWidget().then(client => {
+      if (!element.current || disposed) return;
+      api = client;
+      widget = client.render(element.current, {
+        sitekey: siteKey, action: 'apply', language, size: 'flexible',
+        callback: onProof, 'expired-callback': () => onProof(''), 'error-callback': () => onProof(''),
+      });
+    }).catch(() => { if (!disposed) setError(true); });
+    return () => { disposed = true; if (widget !== undefined) api.remove(widget); };
+  }, [siteKey, language, onProof]);
+  return <><div ref={element} />{error && <p role="alert" className="field-error">{say(example.copy.humanCheck, language)}</p>}</>;
+}
+
+type Location = 'welcome' | 'contact' | 'review' | string;
+
+export function FormExperience({ config, year, siteKey = '', challenge = '', receipt, preview, onSubmit, closed, onLanguageChange, initialLanguage = 'da' }: {
+  config: FormConfig; year?: number; siteKey?: string; challenge?: string; receipt?: Submission;
+  preview?: { screen: Location; outcome?: Outcome; compact: boolean; navigation?: boolean };
+  onSubmit?: (answers: Answers, language: Language, acknowledgement: boolean, proof: string) => Promise<Submission>;
+  closed?: boolean;
+  onLanguageChange?: (language: Language) => void;
+  initialLanguage?: Language;
+}) {
+  const [language, setLanguage] = useState<Language>(initialLanguage);
+  const isPreview = Boolean(preview);
+  const [location, go] = useState<Location>(preview?.screen ?? 'welcome');
+  const [raw, setRaw] = useState<Answers>({});
+  const [editing, setEditing] = useState(false);
+  const [result, setResult] = useState<Submission | undefined>(receipt);
+  const [acknowledgement, setAcknowledgement] = useState(false);
+  const [proof, setProof] = useState('');
+  const [challengeAttempt, setChallengeAttempt] = useState(0);
+  const [proofFailed, setProofFailed] = useState(false);
+  const [error, setError] = useState<keyof FormConfig['copy']>();
+  const [attempted, setAttempted] = useState(false);
+  const [pending, setPending] = useState(false);
+  const submitting = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const reduced = useReducedMotion();
+  const t = (key: keyof FormConfig['copy']) => say(config.copy[key], language);
+  const flow = useMemo(() => resolve(config, raw, true), [config, raw]);
+  const active = preview?.navigation === false ? preview.screen : location;
+  const visible = config.steps.filter(step => flow.visible.includes(step));
+  const contact = config.contact.filter(step => flow.visible.includes(step));
+  const sequence = ['welcome', ...visible.map(step => step.id), 'contact', 'review'];
+  const cursor = sequence.indexOf(active);
+  const question = config.steps.find(step => step.id === active);
+  const outcome = preview?.outcome ?? result?.outcome;
+  const done = outcome ? config.completion[outcome] : undefined;
+  const isHero = active === 'welcome' || closed;
+  const move = (next: string) => { go(next); setAttempted(false); setError(undefined); };
+  const setLang = (next: Language) => { setLanguage(next); onLanguageChange?.(next); };
+
+  useEffect(() => {
+    if (!isPreview) document.documentElement.lang = language;
+  }, [language, isPreview]);
+  useEffect(() => {
+    if (active !== 'welcome' || done) heading.current?.focus({ preventScroll: true });
+  }, [active, done]);
+  useEffect(() => { if (isPreview) setLanguage(initialLanguage); }, [initialLanguage, isPreview]);
+
+  const needsProof = active === 'contact' || active === 'review';
+  useEffect(() => {
+    if (!challenge || !needsProof || done) return;
+    setProof('');
+    setProofFailed(false);
+    const worker = new Worker(new URL('./proof.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = event => {
+      setProof(event.data as string);
+      if (!event.data) setProofFailed(true);
+    };
+    worker.onerror = () => setProofFailed(true);
+    return () => worker.terminate();
+  }, [challenge, done, challengeAttempt, needsProof]);
+
+  function update(step: Step, value: Value) {
+    const next = { ...raw, [step.id]: value };
+    const nextFlow = resolve(config, next, true);
+    const allowed = new Set(nextFlow.visible.map(item => item.id));
+    const filtered = Object.fromEntries(Object.entries(next).filter(([id]) => allowed.has(id)));
+    setRaw(filtered);
+    setError(undefined);
+    if (step.auto && question?.id === step.id && !fieldError(step, value) && ['single', 'select', 'yesno', 'rating'].includes(step.type)) {
+      const nextSteps = config.steps.filter(item => nextFlow.visible.includes(item)).map(item => item.id);
+      move(editing ? 'review' : nextSteps[nextSteps.indexOf(step.id) + 1] ?? 'contact');
+      setEditing(false);
+    }
+  }
+
+  async function next(event: FormEvent) {
+    event.preventDefault();
+    if (closed || done || submitting.current || preview?.navigation === false) return;
+    if (question && flow.errors[question.id] || active === 'contact' && contact.some(step => flow.errors[step.id])) {
+      setAttempted(true);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('.apply-shell [aria-invalid="true"]')?.focus());
+      return;
+    }
+    if (active !== 'review') {
+      move(editing ? 'review' : sequence[Math.max(cursor + 1, 1)] ?? 'contact');
+      setEditing(false);
+      return;
+    }
+    if (!acknowledgement) { setError('requiredError'); return; }
+    if ((siteKey || challenge) && !proof) {
+      setError('humanCheck');
+      if (siteKey || proofFailed) setChallengeAttempt(current => current + 1);
+      return;
+    }
+    const invalid = flow.visible.find(step => flow.errors[step.id]);
+    if (invalid) {
+      move(config.contact.includes(invalid) ? 'contact' : invalid.id);
+      setAttempted(true);
+      return;
+    }
+    if (!onSubmit) {
+      if (preview) setResult({ reference: 'BB-PREVIEW', outcome: 'adult_open' });
+      return;
+    }
+    setError(undefined);
+    submitting.current = true;
+    setPending(true);
+    try {
+      setResult(await onSubmit(flow.answers, language, acknowledgement, proof));
+      setRaw({});
+    } catch (failure) {
+      const code = failure instanceof ApplyError ? failure.code : '';
+      const errorKey = code === 'expired' ? 'expiredError' : code === 'limited' ? 'limitedError' : code === 'challenge' ? 'humanCheck' : code === 'closed' ? 'closedDescription' : 'submitError';
+      setError(errorKey);
+      if (siteKey || code === 'challenge') {
+        setProof('');
+        setChallengeAttempt(current => current + 1);
+      }
+    } finally {
+      setPending(false);
+      submitting.current = false;
+    }
+  }
+
+  const title = done ? say(done.title, language) : closed ? t('closedTitle') : active === 'welcome' ? t('welcomeTitle') :
+    active === 'contact' ? t('contactTitle') : active === 'review' ? t('reviewTitle') : question ? say(question.title, language) : t('welcomeTitle');
+  const description = done ? say(done.description, language) : closed ? t('closedDescription') : active === 'welcome' ? t('welcomeDescription') :
+    active === 'contact' ? t('contactIntro') : active === 'review' ? t('reviewIntro') : question ? say(question.description, language) : '';
+  const DoneIcon = done?.icon === 'heart' ? Heart : done?.icon === 'clock' ? Clock3 : Check;
+  const showProgress = !done && !closed && active !== 'welcome' && cursor > 0;
+  return <div lang={language} className={'apply-shell' + (preview ? ' apply-preview' : '') + (preview?.compact ? ' compact-preview' : '')}>
+    <header className="apply-header"><Brand name={t('brand')} /><LanguageSelect language={language} onChange={setLang} label={t('language')} /></header>
+    <div className={'apply-body' + (isHero && !done ? ' hero-layout' : '')}>
+      <main className="apply-content">
+        {showProgress && <div className="form-progress">
+          <div className="progress-caption"><span>{t('step')} {cursor} / {sequence.length - 1}</span><span>{Math.round(cursor / (sequence.length - 1) * 100)}%</span></div>
+          <progress value={cursor} max={sequence.length - 1} aria-label={t('step')} />
+        </div>}
+        <motion.div key={outcome ?? active} initial={reduced ? false : { opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
+          {done ? <span className="done-icon"><DoneIcon size={28} aria-hidden /></span>
+            : <p className="apply-eyebrow">{t('eyebrow')}{year ? <><span aria-hidden> / </span>{year}</> : ''}</p>}
+          <h1 ref={heading} tabIndex={-1}>{title}</h1>
+          {description && <p className="apply-description">{description}</p>}
+          {done ? <div className="completion">
+            {[done.extra, done.next, done.contact].map((item, index) => say(item, language) && <p key={index}>{say(item, language)}</p>)}
+            {result?.reference && <p className="receipt"><span>{t('reference')}</span><strong>{result.reference}</strong></p>}
+            {safeLink(done.link) && <a className="button primary" href={safeLink(done.link)} rel="noreferrer">{say(done.linkLabel, language)} <ArrowRight size={17} aria-hidden /></a>}
+          </div> : !closed && <form noValidate onSubmit={next} className="application-form">
+            {question && !isInfo(question) && <Field step={question} value={raw[question.id] ?? question.default} config={config} language={language}
+              error={attempted && flow.errors[question.id] ? t(flow.errors[question.id]) : undefined} onChange={value => update(question, value)} />}
+            {active === 'contact' && <div className="contact-fields">{contact.map(step => <Field key={step.id} step={step} compact value={raw[step.id] ?? step.default}
+              config={config} language={language} onChange={value => update(step, value)} error={attempted && flow.errors[step.id] ? t(flow.errors[step.id]) : undefined} />)}</div>}
+            {active === 'review' && <>
+              <dl className="review-list">{flow.visible.filter(step => !isInfo(step)).map(step => <div key={step.id}>
+                <dt>{say(step.title, language)}</dt><dd>{Object.hasOwn(flow.answers, step.id) ? displayValue(step, flow.answers[step.id], config, language) : '—'}</dd>
+                <button className="icon-btn" type="button" aria-label={t('edit') + ' · ' + say(step.title, language)} onClick={() => {
+                  setEditing(true); move(config.contact.includes(step) ? 'contact' : step.id);
+                }}><Pencil size={15} aria-hidden /></button>
+              </div>)}</dl>
+              <p className="privacy">{t('privacy')}</p>
+              <label className="check-row"><input type="checkbox" checked={acknowledgement} onChange={event => { setAcknowledgement(event.target.checked); setError(undefined); }} />{t('acknowledge')}</label>
+              {challenge && !proof && !proofFailed && <p className="field-help" role="status">{t('humanCheck')}</p>}
+              {siteKey && <Challenge key={challengeAttempt} siteKey={siteKey} language={language} onProof={setProof} />}
+            </>}
+            {error && <p role="alert" className="field-error">{t(error)}</p>}
+            <div className="form-actions">
+              {active !== 'welcome' && <button className="button secondary" type="button" disabled={pending || preview?.navigation === false} onClick={() => {
+                move(editing ? 'review' : sequence[Math.max(0, cursor - 1)]); setEditing(false);
+              }}><ArrowLeft size={17} aria-hidden />{t('back')}</button>}
+              <button className="button primary" type="submit" disabled={pending || preview?.navigation === false || (active === 'review' && Boolean(challenge) && !proof && !proofFailed)}>
+                {pending ? t('pending') : active === 'welcome' ? t('start') : active === 'review' ? t('submit') : (question?.button && say(question.button, language)) || t('next')}
+                {!pending && <ArrowRight size={18} aria-hidden />}
+              </button>
+            </div>
+          </form>}
+        </motion.div>
+      </main>
+      {isHero && !done && <div className="festival-image" aria-hidden="true">
+        <img src={festival} alt="" width="800" height="1200" fetchPriority="high" />
+        <span className="festival-year"><ArrowDownRight size={17} />{year || t('brand')}</span>
+      </div>}
+    </div>
+  </div>;
+}
+
+const tokenKey = 'busbuds-application-token';
+function rememberedToken() {
+  try { return sessionStorage.getItem(tokenKey) ?? undefined; } catch { return undefined; }
+}
+export default function PublicForm() {
+  const [session, setSession] = useState<PublicSession | { config?: FormConfig; closed: true }>();
+  const [loadingError, setLoadingError] = useState(false);
+  const [request, retry] = useState(0);
+  const [language, setLanguage] = useState<Language>('da');
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingError(false);
+    startApplication(rememberedToken()).then(result => {
+      if (cancelled) return;
+      if ('token' in result) {
+        try { sessionStorage.setItem(tokenKey, result.token); } catch { /* Storage is optional. */ }
+      }
+      setSession(result);
+    }).catch(() => { if (!cancelled) setLoadingError(true); });
+    return () => { cancelled = true; };
+  }, [request]);
+  if (!session) return <div className="apply-shell">
+    <header className="apply-header"><Brand /><LanguageSelect language={language} onChange={setLanguage} label={say(example.copy.language, language)} /></header>
+    <div className="apply-body hero-layout"><main className="apply-content" lang={language}>
+      <p className="apply-eyebrow">{say(example.copy.eyebrow, language)}</p><h1>{say(example.copy.welcomeTitle, language)}</h1>
+      <p className="apply-description" role="status">{say(example.copy[loadingError ? 'loadError' : 'loading'], language)}</p>
+      {loadingError && <button className="button primary" onClick={() => retry(value => value + 1)}>{say(example.copy.retry, language)}</button>}
+    </main><div className="festival-image" aria-hidden="true"><img src={festival} alt="" width="800" height="1200" /></div></div>
+  </div>;
+  if ('closed' in session) return <FormExperience config={session.config ?? example} closed initialLanguage={language} onLanguageChange={setLanguage} />;
+  return <FormExperience config={session.config} year={session.year} siteKey={session.siteKey} challenge={session.challenge} receipt={session.receipt} initialLanguage={language} onLanguageChange={setLanguage}
+    onSubmit={(answers, lang, acknowledgement, proof) => submitApplication({ token: session.token, answers, language: lang, acknowledgement, proof })} />;
+}

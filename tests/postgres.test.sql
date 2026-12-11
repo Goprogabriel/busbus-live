@@ -1,0 +1,113 @@
+begin;
+insert into auth.users values ('10000000-0000-0000-0000-000000000001'), ('10000000-0000-0000-0000-000000000002');
+insert into public.admin_users(user_id) values ('10000000-0000-0000-0000-000000000001');
+insert into public.busbuds_seasons(year) values (2027), (2028);
+insert into public.busbuds_versions(id, season_year, config) values
+  ('20000000-0000-0000-0000-000000000027', 2027, '{"steps":[{"role":"age","type":"age","required":true}],"contact":[],"private_marker":"first"}'),
+  ('20000000-0000-0000-0000-000000000028', 2028, '{"steps":[{"role":"age","type":"age","required":true}],"contact":[],"private_marker":"draft"}');
+
+set local role anon;
+do $$
+begin
+  begin
+    perform * from public.busbuds_applications;
+    raise exception 'Anonymous applicant read succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.busbuds_versions;
+    raise exception 'Anonymous draft read succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.busbuds_submit(repeat('a',64), '{}');
+    raise exception 'Anonymous direct submission succeeded';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
+do $$
+begin
+  if public.busbuds_is_admin() or exists (select 1 from public.busbuds_versions) then
+    raise exception 'Access granted to signed-in non-admin';
+  end if;
+  begin
+    perform public.busbuds_publish('20000000-0000-0000-0000-000000000028',1,true);
+    raise exception 'Non-admin published a form';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+select public.busbuds_publish('20000000-0000-0000-0000-000000000027',1,true);
+update public.busbuds_site set accepting = true;
+do $$
+begin
+  if not public.busbuds_is_admin() then raise exception 'Admin denied'; end if;
+  update public.busbuds_versions set config = '{}' where season_year = 2027;
+  if found then raise exception 'Published snapshot changed'; end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claim.sub','',true);
+set local role service_role;
+do $$
+begin
+  if public.busbuds_start(repeat('a',64))->'config'->>'private_marker' is distinct from 'first' then
+    raise exception 'Wrong published form response';
+  end if;
+  perform public.busbuds_start(repeat('b',64));
+  perform public.busbuds_start(repeat('c',64));
+  perform public.busbuds_start(repeat('d',64));
+end $$;
+
+reset role;
+update public.busbuds_seasons set minor = 'full', adult = 'open' where year = 2027;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+select public.busbuds_publish('20000000-0000-0000-0000-000000000028',1,true);
+
+reset role;
+select set_config('request.jwt.claim.sub','',true);
+set local role service_role;
+do $$
+declare first_receipt jsonb;
+declare applicant jsonb := '{"age":17,"name":"Fictional volunteer","email":"fake@example.invalid","isGroup":true,"group":"QA Crew","experience":true,"language":"da","answers":{"checkbox":false,"choices":["early","late"],"slider":5}}';
+begin
+  if public.busbuds_start(repeat('a',64), true)->>'year' is distinct from '2027' then raise exception 'Existing application lost original version'; end if;
+  if public.busbuds_start(repeat('e',64))->>'year' is distinct from '2028' then raise exception 'New application did not get live version'; end if;
+  first_receipt := public.busbuds_submit(repeat('a',64), applicant);
+  if first_receipt->>'outcome' is distinct from 'minor_full' then raise exception 'Existing session did not use updated list status'; end if;
+  if first_receipt is distinct from public.busbuds_submit(repeat('a',64), '{}'::jsonb) then raise exception 'Idempotency failed'; end if;
+  if public.busbuds_submit(repeat('b',64), applicant || '{"age":18,"group":" qa  crew "}') ->> 'outcome' is distinct from 'adult_open' then
+    raise exception 'Boundary 18 failed';
+  end if;
+end $$;
+
+reset role;
+update public.busbuds_seasons set minor = 'open', adult = 'full' where year = 2027;
+set local role service_role;
+do $$
+declare applicant jsonb := '{"age":17,"name":"Fictional volunteer","email":"fake@example.invalid","isGroup":false,"language":"en","answers":{}}';
+begin
+  if public.busbuds_submit(repeat('c',64), applicant)->>'outcome' is distinct from 'minor_open' then raise exception 'minor_open failed'; end if;
+  if public.busbuds_submit(repeat('d',64), applicant || '{"age":20}')->>'outcome' is distinct from 'adult_full' then raise exception 'adult_full failed'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+do $$
+declare found_apps jsonb;
+begin
+  found_apps := public.busbuds_search(2027, '{"minAge":18,"dynamic":[{"id":"choices","op":"includes","value":"late"},{"id":"slider","op":"gte","value":4}]}', 'answer:slider');
+  if (found_apps->>'total')::integer is distinct from 1 then raise exception 'Combined application filtering failed: %', found_apps; end if;
+  if (select count(*) from public.busbuds_applications) <> 4 then raise exception 'Duplicate or missing applicant'; end if;
+  if (public.busbuds_group_report(2027)->0->>'count')::integer is distinct from 2 then raise exception 'Group normalization failed'; end if;
+  if (public.busbuds_dashboard(2027)->>'within_hour')::integer is distinct from 1 then raise exception 'Timing metric wrong'; end if;
+  perform public.busbuds_set_status(array(select id from public.busbuds_applications), 'review', 2027);
+  if (select count(*) from public.busbuds_status_history where new_status = 'review') <> 4 then raise exception 'Audit history did not record status updates'; end if;
+  perform public.busbuds_delete_application((select id from public.busbuds_applications limit 1));
+  if (select count(*) from public.busbuds_applications) <> 3 then raise exception 'Application deletion failed'; end if;
+end $$;
+rollback;
