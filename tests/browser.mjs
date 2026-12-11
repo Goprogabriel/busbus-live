@@ -116,7 +116,7 @@ try {
         case 'busbuds_versions':
           if (route.request().method() === 'PATCH') {
             version = { ...version, ...route.request().postDataJSON(), revision: version.revision + 1 };
-            return route.fulfill({ ...opts, json: [ { revision: version.revision } ] });
+            return route.fulfill({ ...opts, json: { revision: version.revision } });
           }
           return route.fulfill({ ...opts, json: [version] });
         case 'busbuds_site': return route.fulfill({ ...opts, json: { live_version: null, accepting: false, retention_days: 365, session_hours: 24 } });
@@ -155,6 +155,9 @@ try {
     if (tag === 'mobile') await page.getByRole('button', { name: 'Forhåndsvisning', exact: true }).click();
     await page.getByLabel('Sprog i forhåndsvisning').selectOption('en');
     await page.getByRole('heading', { name: 'Join the crew in 2027' }).waitFor();
+    await page.getByRole('button', { name: 'Gem kladde', exact: true }).click();
+    await page.getByText('Alle ændringer er gemt', { exact: true }).waitFor();
+    assert.equal(version.config.copy.welcomeTitle.en, 'Join the crew in 2027');
     await page.getByRole('button', { name: 'Mobil', exact: true }).click();
     await screenshot(page, tag + '-builder');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

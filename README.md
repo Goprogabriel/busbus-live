@@ -34,6 +34,8 @@ npx playwright install chromium
 npm run test:browser
 ```
 
+The automated suite also drives the Edge handler against a simulated Data API, including its work challenge, server-side validation and retry behavior.
+
 For SQL integration tests, provision an empty, disposable vanilla PostgreSQL 17+ database. The test runner adds test roles, applies migrations and exercises authorization, all four results, the age boundary, published snapshots, live switches, status changes, dynamic filters, group matching and deletion.
 
 ```sh
@@ -77,7 +79,7 @@ SQL determines the under-18 split and reads the current availability for the sub
 
 ### Retention
 
-Set the intake session lifetime and data retention in **Indstillinger**. The detail page supports export and permanent deletion of one person's data. The settings page can remove expired applications. To automate this, enable Supabase Cron and schedule the database cleanup with the SQL below. It also removes expired session hashes, old rate limits and orphaned group records. [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart)
+Set the intake session lifetime and data retention in **Indstillinger**. The detail page supports export and permanent deletion of one person's data. The settings page can remove expired applications. On Supabase with pg_cron available, the migrations schedule daily cleanup of expired session hashes and rate-limit buckets. To also automate applicant deletion, enable Supabase Cron and schedule the database cleanup with the SQL below. It also removes expired session hashes, old rate limits and orphaned group records. [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart)
 
 ```sql
 select cron.schedule('busbuds-daily-retention', '15 3 * * *',
@@ -114,4 +116,11 @@ Connect the repository to a Cloudflare Pages project, select `main`, set build c
 - `supabase/functions/_shared/form.ts` defines the shared validation and branching model.
 - `supabase/functions/apply/` handles scoped public sessions and validated submissions.
 - `supabase/migrations/` contains the versioned schema and permission model.
-- `src/assets/festival.webp` is a generated editorial festival image depicting a fictional volunteer crew.
+- `src/assets/festival.webp` was produced with the built-in ImageGen tool and depicts a fictional volunteer crew.
+
+<details>
+<summary>Festival image prompt</summary>
+
+Use case photorealistic-natural. Portrait 2:3 editorial photograph for the welcome panel of a Danish volunteer application for a summer music festival. Candid adult volunteer crew viewed mainly from behind, two people wearing muted orange high-visibility vests carrying small supplies toward the festival grounds, scattered tents and an understated orange stage canopy in the middle distance, open Danish meadow, soft golden Scandinavian evening light. Medium-long shot with human figures in middle-lower area and atmospheric pale sky above. Refined 35mm analog editorial photography, gently grainy, earthy olives and warm tangerine, natural colors. No marks, readable letters, graphics, or watermarks. Crop should work at 4:5.
+
+</details>
