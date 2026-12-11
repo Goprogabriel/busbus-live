@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, BusFront, Check, ChevronDown, Clock3, Heart, Pencil } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ApplyError, startApplication, submitApplication, type PublicSession, type Submission } from './api';
+import { ApplyError, calendarDate, startApplication, submitApplication, type PublicSession, type Submission } from './api';
 import { example } from './example';
 import orangeStage from './assets/orange-stage.webp';
-import { fieldError, isInfo, isNumeric, resolve, safeLink, say, type Answers, type FormConfig, type Language, type Outcome, type Step, type Value } from '../supabase/functions/_shared/form.ts';
+import { copenhagenDate, fieldError, isCalendarDate, isInfo, isNumeric, resolve, safeLink, say, type Answers, type FormConfig, type Language, type Outcome, type Step, type Value } from '../supabase/functions/_shared/form.ts';
 
 export function Brand({ name = 'Busbuds' }: { name?: string }) {
   return <div className="brand"><span className="brand-mark"><BusFront size={21} strokeWidth={2.2} aria-hidden /></span><span>{name}</span></div>;
@@ -39,14 +39,15 @@ export function displayValue(step: Step, value: Value, config: FormConfig, langu
     const found = step.options.find(item => item.id === raw);
     return found ? say(found.label, language) : raw;
   };
+  if (step.type === 'birthdate' && isCalendarDate(value)) return calendarDate(value, language === 'da' ? 'da-DK' : 'en-GB');
   if (typeof value === 'boolean') return say(config.copy[value ? 'yes' : 'no'], language);
   if (Array.isArray(value)) return value.map(option).join(', ');
   return typeof value === 'string' ? option(value) : String(value);
 }
 
-function Field({ step, value, config, language, onChange, error, compact = false }: {
+function Field({ step, value, config, language, onChange, error, festivalDate, compact = false }: {
   step: Step; value?: Value; config: FormConfig; language: Language; onChange: (value: Value) => void;
-  error?: string; compact?: boolean;
+  error?: string; festivalDate?: string; compact?: boolean;
 }) {
   const id = useId();
   const t = (text: keyof FormConfig['copy']) => say(config.copy[text], language);
@@ -104,6 +105,13 @@ function Field({ step, value, config, language, onChange, error, compact = false
     case 'checkbox': case 'consent':
       control = <label className="check-row"><input {...inputProps} type="checkbox" checked={value === true} onChange={event => onChange(event.target.checked)} />{title}</label>;
       break;
+    case 'birthdate': {
+      const today = copenhagenDate();
+      control = <input {...inputProps} type="date" autoComplete="bday" min="1900-01-01"
+        max={festivalDate && festivalDate < today ? festivalDate : today} value={typeof value === 'string' ? value : ''}
+        onChange={event => onChange(event.target.value)} />;
+      break;
+    }
     case 'long':
       control = <textarea {...inputProps} rows={4} placeholder={placeholder} maxLength={step.max ?? 4000} value={typeof value === 'string' ? value : ''} onChange={event => onChange(event.target.value)} />;
       break;
@@ -189,8 +197,8 @@ function Challenge({ siteKey, language, onProof }: { siteKey: string; language: 
 
 type Location = 'welcome' | 'contact' | 'review' | string;
 
-export function FormExperience({ config, year, siteKey = '', challenge = '', receipt, preview, onSubmit, closed, onLanguageChange, initialLanguage = 'da' }: {
-  config: FormConfig; year?: number; siteKey?: string; challenge?: string; receipt?: Submission;
+export function FormExperience({ config, year, festivalDate, siteKey = '', challenge = '', receipt, preview, onSubmit, closed, onLanguageChange, initialLanguage = 'da' }: {
+  config: FormConfig; year?: number; festivalDate?: string; siteKey?: string; challenge?: string; receipt?: Submission;
   preview?: { screen: Location; outcome?: Outcome; compact: boolean; navigation?: boolean };
   onSubmit?: (answers: Answers, language: Language, acknowledgement: boolean, proof: string) => Promise<Submission>;
   closed?: boolean;
@@ -214,7 +222,7 @@ export function FormExperience({ config, year, siteKey = '', challenge = '', rec
   const heading = useRef<HTMLHeadingElement>(null);
   const reduced = useReducedMotion();
   const t = (key: keyof FormConfig['copy']) => say(config.copy[key], language);
-  const flow = useMemo(() => resolve(config, raw, true), [config, raw]);
+  const flow = useMemo(() => resolve(config, raw, true, festivalDate), [config, raw, festivalDate]);
   const active = preview?.navigation === false ? preview.screen : location;
   const visible = config.steps.filter(step => flow.visible.includes(step));
   const contact = config.contact.filter(step => flow.visible.includes(step));
@@ -251,12 +259,12 @@ export function FormExperience({ config, year, siteKey = '', challenge = '', rec
 
   function update(step: Step, value: Value) {
     const next = { ...raw, [step.id]: value };
-    const nextFlow = resolve(config, next, true);
+    const nextFlow = resolve(config, next, true, festivalDate);
     const allowed = new Set(nextFlow.visible.map(item => item.id));
     const filtered = Object.fromEntries(Object.entries(next).filter(([id]) => allowed.has(id)));
     setRaw(filtered);
     setError(undefined);
-    if (step.auto && question?.id === step.id && !fieldError(step, value) && ['single', 'select', 'yesno', 'rating'].includes(step.type)) {
+    if (step.auto && question?.id === step.id && !fieldError(step, value, festivalDate) && ['single', 'select', 'yesno', 'rating'].includes(step.type)) {
       const nextSteps = config.steps.filter(item => nextFlow.visible.includes(item)).map(item => item.id);
       move(editing ? 'review' : nextSteps[nextSteps.indexOf(step.id) + 1] ?? 'contact');
       setEditing(false);
@@ -336,10 +344,10 @@ export function FormExperience({ config, year, siteKey = '', challenge = '', rec
             {result?.reference && <p className="receipt"><span>{t('reference')}</span><strong>{result.reference}</strong></p>}
             {safeLink(done.link) && <a className="button primary" href={safeLink(done.link)} rel="noreferrer">{say(done.linkLabel, language)} <ArrowRight size={17} aria-hidden /></a>}
           </div> : !closed && <form noValidate onSubmit={next} className="application-form">
-            {question && !isInfo(question) && <Field step={question} value={raw[question.id] ?? question.default} config={config} language={language}
+            {question && !isInfo(question) && <Field step={question} value={raw[question.id] ?? question.default} config={config} language={language} festivalDate={festivalDate}
               error={attempted && flow.errors[question.id] ? t(flow.errors[question.id]) : undefined} onChange={value => update(question, value)} />}
             {active === 'contact' && <div className="contact-fields">{contact.map(step => <Field key={step.id} step={step} compact value={raw[step.id] ?? step.default}
-              config={config} language={language} onChange={value => update(step, value)} error={attempted && flow.errors[step.id] ? t(flow.errors[step.id]) : undefined} />)}</div>}
+              config={config} language={language} festivalDate={festivalDate} onChange={value => update(step, value)} error={attempted && flow.errors[step.id] ? t(flow.errors[step.id]) : undefined} />)}</div>}
             {active === 'review' && <>
               <dl className="review-list">{flow.visible.filter(step => !isInfo(step)).map(step => <div key={step.id}>
                 <dt>{say(step.title, language)}</dt><dd>{Object.hasOwn(flow.answers, step.id) ? displayValue(step, flow.answers[step.id], config, language) : '—'}</dd>
@@ -400,6 +408,6 @@ export default function PublicForm() {
     </main><FestivalPhoto language={language} /></div>
   </div>;
   if ('closed' in session) return <FormExperience config={session.config ?? example} closed initialLanguage={language} onLanguageChange={setLanguage} />;
-  return <FormExperience config={session.config} year={session.year} siteKey={session.siteKey} challenge={session.challenge} receipt={session.receipt} initialLanguage={language} onLanguageChange={setLanguage}
-    onSubmit={(answers, lang, acknowledgement, proof) => submitApplication({ token: session.token, answers, language: lang, acknowledgement, proof })} />;
+  return <FormExperience config={session.config} year={session.year} festivalDate={session.festivalDate} siteKey={session.siteKey} challenge={session.challenge} receipt={session.receipt} initialLanguage={language} onLanguageChange={setLanguage}
+    onSubmit={(answers, lang, acknowledgement, proof) => submitApplication({ token: session.token, festivalDate: session.festivalDate, answers, language: lang, acknowledgement, proof })} />;
 }

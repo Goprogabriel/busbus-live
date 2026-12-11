@@ -5,13 +5,13 @@ import { FormExperience } from '../PublicForm';
 import { date, outcomeLabel, unwrap, type Site, type Version } from '../api';
 import { example, typeDemo } from '../example';
 import {
-  bilingual, configIssues, copyKeys, isBoolean, isChoice, isInfo, isNumeric, makeStep, operators, outcomes, roles, say, types,
+  bilingual, configIssues, withBirthDates, copyKeys, isBoolean, isChoice, isInfo, isNumeric, makeStep, operators, outcomes, roles, say, types,
   type Completion, type Condition, type Copy as Text, type FieldType, type FormConfig, type Language, type Outcome, type Step, type Value,
 } from '../../supabase/functions/_shared/form.ts';
 import { Dialog, Empty, Notice, useAction } from './ui';
 
 const typeNames: Record<FieldType, string> = {
-  text: 'Kort tekst', long: 'Lang tekst', email: 'E-mail', phone: 'Telefon', number: 'Tal', age: 'Alder', date: 'Dato',
+  text: 'Kort tekst', long: 'Lang tekst', email: 'E-mail', phone: 'Telefon', number: 'Tal', age: 'Alder i hele år', birthdate: 'Fødselsdato', date: 'Dato',
   single: 'Ét valg', multiple: 'Flere valg', yesno: 'Ja / nej', select: 'Rullemenu', search: 'Søgbar rullemenu',
   slider: 'Skyder', rating: 'Skala', checkbox: 'Afkrydsning', consent: 'Samtykke', info: 'Information', section: 'Sektion',
 };
@@ -24,8 +24,8 @@ const copyLabels = [
   'Indsender', 'Sprogvælger', 'Indlæser', 'Fejl ved indlæsning', 'Prøv igen', 'Sikkerhedskontrol', 'Valgfrit felt',
 ];
 
-export function Builder({ versions, site, season, mode, refresh }: {
-  versions: Version[]; site: Site; season: number; mode: 'builder' | 'completion'; refresh: () => void;
+export function Builder({ versions, site, season, festivalDate, mode, refresh }: {
+  versions: Version[]; site: Site; season: number; festivalDate?: string; mode: 'builder' | 'completion'; refresh: () => void;
 }) {
   const relevant = versions.filter(version => version.season_year === season);
   const newestDraft = relevant.find(version => !version.published_at);
@@ -47,7 +47,7 @@ export function Builder({ versions, site, season, mode, refresh }: {
         if (insert.error && insert.error.code !== '23505') throw new Error(insert.error.message);
       }
       return unwrap(await db.from('busbuds_versions').insert({
-        season_year: year, config: original?.config ?? (source === 'all-types' ? typeDemo : example),
+        season_year: year, config: withBirthDates(original?.config ?? (source === 'all-types' ? typeDemo : example)),
       }).select('id').single()) as { id: string };
     }, 'Kladden er oprettet.');
     if (created) {
@@ -72,7 +72,7 @@ export function Builder({ versions, site, season, mode, refresh }: {
         </option>)}</select></label>
         <span className={'badge' + (version.id === site.live_version ? ' badge-good' : '')}>{version.id === site.live_version ? 'På forsiden' : version.published_at ? 'Udgivet' : 'Kladde'}</span>
       </div>
-      <Editor key={version.id} version={version} site={site} mode={mode} refresh={refresh} />
+      <Editor key={version.id} version={version} site={site} festivalDate={festivalDate} mode={mode} refresh={refresh} />
     </> : <Empty title="Der er ingen versioner for dette år">Opret en kladde fra Busbuds-formularen eller kopiér en tidligere udgave.</Empty>}
     {copyDialog && <Dialog title="Opret en kladde" close={() => showCopy(false)}>
       <form className="admin-form" onSubmit={event => { event.preventDefault(); void copy(); }}>
@@ -87,7 +87,7 @@ export function Builder({ versions, site, season, mode, refresh }: {
   </>;
 }
 
-function Editor({ version, site, mode, refresh }: { version: Version; site: Site; mode: 'builder' | 'completion'; refresh: () => void }) {
+function Editor({ version, site, festivalDate, mode, refresh }: { version: Version; site: Site; festivalDate?: string; mode: 'builder' | 'completion'; refresh: () => void }) {
   const [config, setConfig] = useState(version.config);
   const [saved, setSaved] = useState(version.config);
   const [revision, setRevision] = useState(version.revision);
@@ -299,7 +299,7 @@ function Editor({ version, site, mode, refresh }: { version: Version; site: Site
         <header><h2>Forhåndsvisning</h2></header>
         {previewControls}
         <div className={'preview-wrap' + (phone ? ' phone' : '')}>
-          <FormExperience key={mode + ':' + (play ? 'play' : selected)} config={config} year={version.season_year} initialLanguage={language}
+          <FormExperience key={mode + ':' + (play ? 'play' : selected)} config={config} year={version.season_year} festivalDate={festivalDate} initialLanguage={language}
             preview={{ screen: play ? 'welcome' : isContact ? 'contact' : selected === 'copy' ? 'welcome' : selected, compact: phone,
               navigation: play, outcome: mode === 'completion' ? completion : undefined }} />
         </div>
@@ -357,7 +357,7 @@ function RuleValue({ source, value, change }: { source?: Step; value?: Value; ch
     <option value="">Vælg svar</option><option value="true">Ja</option><option value="false">Nej</option></select>;
   if (source && isChoice(source.type)) return <select aria-label="Regelværdi" value={String(value ?? '')} onChange={event => change(event.target.value || undefined)}>
     <option value="">Vælg svar</option>{source.options.map(option => <option key={option.id} value={option.id}>{option.label.da || option.id}</option>)}</select>;
-  return <input aria-label="Regelværdi" type={source && isNumeric(source.type) ? 'number' : 'text'} value={String(value ?? '')}
+  return <input aria-label="Regelværdi" type={source && (isNumeric(source.type) || source.type === 'birthdate') ? 'number' : 'text'} value={String(value ?? '')}
     onChange={event => change(event.target.value === '' ? undefined : event.target.type === 'number' ? event.target.valueAsNumber : event.target.value)} />;
 }
 
@@ -383,15 +383,15 @@ function StepFields({ step, dependencies, onChange }: { step: Step; dependencies
       <Section title="Svar og validering">
         <label className="check-row"><input type="checkbox" checked={step.required} onChange={event => onChange({ required: event.target.checked })} />Påkrævet</label>
         <label className="check-row"><input type="checkbox" checked={step.auto ?? false} onChange={event => onChange({ auto: event.target.checked })} disabled={!['single','select','yesno','rating'].includes(step.type)} />Fortsæt ved valg</label>
-        <label className="check-row"><input type="checkbox" checked={step.filter ?? false} onChange={event => onChange({ filter: event.target.checked })} />Vis i ansøgningsfiltre</label>
+        <label className="check-row"><input type="checkbox" disabled={step.type === 'birthdate'} checked={step.filter ?? false} onChange={event => onChange({ filter: event.target.checked })} />Vis i ansøgningsfiltre</label>
         <label>Datafelt<select value={step.role ?? ''} onChange={event => onChange({ role: (event.target.value || undefined) as Step['role'] })}><option value="">Almindeligt spørgsmål</option>
-          {roles.map((role, index) => <option key={role} value={role}>{['Alder','Søger som gruppe','Gruppenavn','Erfaring','Fulde navn','E-mail','Telefon'][index]}</option>)}
+          {roles.map((role, index) => <option key={role} value={role}>{['Fødselsdato (alder)','Søger som gruppe','Gruppenavn','Erfaring','Fulde navn','E-mail','Telefon'][index]}</option>)}
         </select></label>
         {(!isBoolean(step.type) && !['single','select','search','date'].includes(step.type)) && <div className="input-grid">
-          {(['min', 'max', ...(step.type === 'slider' ? ['increment'] : [])] as ('min'|'max'|'increment')[]).map(key => <label key={key}>{({ min: 'Minimum', max: 'Maksimum', increment: 'Interval' })[key]}<input type="number" step="any"
+          {(['min', 'max', ...(step.type === 'slider' ? ['increment'] : [])] as ('min'|'max'|'increment')[]).map(key => <label key={key}>{({ min: step.type === 'birthdate' ? 'Mindste alder ved festivalstart' : 'Minimum', max: step.type === 'birthdate' ? 'Højeste alder ved festivalstart' : 'Maksimum', increment: 'Interval' })[key]}<input type="number" step="any"
             value={step[key] ?? ''} onChange={event => onChange({ [key]: Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : undefined })} /></label>)}
         </div>}
-        {step.type !== 'consent' && <label>Standardsvar{step.type === 'multiple' ? <select aria-label="Standardsvar" multiple value={Array.isArray(step.default) ? step.default : []}
+        {step.type !== 'consent' && step.type !== 'birthdate' && <label>Standardsvar{step.type === 'multiple' ? <select aria-label="Standardsvar" multiple value={Array.isArray(step.default) ? step.default : []}
           onChange={event => onChange({ default: Array.from(event.target.selectedOptions, item => item.value) })}>{step.options.map(item => <option key={item.id} value={item.id}>{item.label.da}</option>)}</select>
           : <RuleValue source={step} value={step.default} change={value => onChange({ default: value })} />}</label>}
       </Section>

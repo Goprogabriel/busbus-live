@@ -3,7 +3,7 @@ export type Copy = Record<Language, string>;
 export type Value = string | number | boolean | string[];
 export type Answers = Record<string, Value>;
 
-export const types = ['text', 'long', 'email', 'phone', 'number', 'age', 'date', 'single', 'multiple', 'yesno', 'select', 'search', 'slider', 'rating', 'checkbox', 'consent', 'info', 'section'] as const;
+export const types = ['text', 'long', 'email', 'phone', 'number', 'age', 'birthdate', 'date', 'single', 'multiple', 'yesno', 'select', 'search', 'slider', 'rating', 'checkbox', 'consent', 'info', 'section'] as const;
 export type FieldType = typeof types[number];
 export const operators = ['eq', 'neq', 'gt', 'lt', 'contains', 'not_contains', 'empty', 'not_empty', 'includes'] as const;
 export type Operator = typeof operators[number];
@@ -99,9 +99,47 @@ export function matches(condition: Condition, answer?: Value): boolean {
   }
 }
 
-export function fieldError(step: Step, value: unknown): 'requiredError' | 'invalidError' | undefined {
+const copenhagenCalendar = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+export const copenhagenDate = (time = new Date()) => copenhagenCalendar.format(time);
+
+export function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+export function ageOn(birthDate: string, onDate: string): number | undefined {
+  if (!isCalendarDate(birthDate) || !isCalendarDate(onDate) || birthDate > onDate) return;
+  return Number(onDate.slice(0, 4)) - Number(birthDate.slice(0, 4)) -
+    Number(onDate.slice(5) < birthDate.slice(5));
+}
+
+export const birthDateTitle = bilingual('Hvornår er du født?', 'What is your date of birth?');
+export const birthDateHelp = bilingual('Vi beregner din alder på festivalens første dag.', 'We calculate your age on the first day of the festival.');
+
+export function withBirthDates(config: FormConfig): FormConfig {
+  const convert = (step: Step): Step => step.role === 'age' && step.type === 'age' ? {
+    ...step, type: 'birthdate', title: birthDateTitle, help: birthDateHelp, placeholder: bilingual(),
+    default: undefined, auto: false, filter: false,
+  } : step;
+  return { ...config, steps: config.steps.map(convert), contact: config.contact.map(convert) };
+}
+
+export function fieldError(step: Step, value: unknown, festivalDate?: string, today?: string): 'requiredError' | 'invalidError' | undefined {
   if (isInfo(step)) return;
   if (isEmpty(value)) return step.required ? 'requiredError' : undefined;
+  if (step.type === 'birthdate') {
+    if (!isCalendarDate(value)) return 'invalidError';
+    const currentDate = today ?? copenhagenDate();
+    const currentAge = ageOn(value, currentDate);
+    const festivalAge = ageOn(value, festivalDate ?? currentDate);
+    if (currentAge === undefined || currentAge > 120 || festivalAge === undefined || festivalAge > 120 ||
+      festivalAge < (step.min ?? 0) || festivalAge > (step.max ?? 120)) return 'invalidError';
+    return;
+  }
   if (isBoolean(step.type)) {
     if (typeof value !== 'boolean') return 'invalidError';
     return step.required && step.type !== 'yesno' && !value ? 'requiredError' : undefined;
@@ -131,29 +169,29 @@ export function fieldError(step: Step, value: unknown): 'requiredError' | 'inval
   if (text.includes('\u0000') || text.length < (step.min ?? 0) || text.length > (step.max ?? (step.type === 'long' ? 4000 : 254))) return 'invalidError';
   if (step.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return 'invalidError';
   if (step.type === 'phone' && (!/^\+?[\d\s().-]+$/.test(text) || !/^\d{7,15}$/.test(text.replace(/\D/g, '')))) return 'invalidError';
-  if (step.type === 'date') {
-    const date = new Date(text + 'T00:00:00Z');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(+date) || date.toISOString().slice(0, 10) !== text) return 'invalidError';
-  }
+  if (step.type === 'date' && !isCalendarDate(text)) return 'invalidError';
 }
 
-export function resolve(config: FormConfig, raw: Record<string, unknown>, defaults = false) {
+export function resolve(config: FormConfig, raw: Record<string, unknown>, defaults = false, festivalDate?: string, today = copenhagenDate()) {
   const answers: Answers = Object.create(null);
+  const ruleValues: Answers = Object.create(null);
   const fields: Partial<Record<Role, Value>> = {};
   const errors: Record<string, 'invalidError' | 'requiredError'> = Object.create(null);
   const visible: Step[] = [];
   for (const step of [...config.steps, ...config.contact]) {
-    const compare = (condition: Condition) => matches(condition, answers[condition.source]);
+    const compare = (condition: Condition) => matches(condition, ruleValues[condition.source]);
     if (step.conditions.length && !(step.mode === 'and' ? step.conditions.every(compare) : step.conditions.some(compare))) continue;
     visible.push(step);
     if (isInfo(step)) continue;
     const input = Object.hasOwn(raw, step.id) ? raw[step.id] : defaults ? step.default : undefined;
     const value = typeof input === 'string' ? input.trim() : input;
-    const error = fieldError(step, value);
+    const error = fieldError(step, value, festivalDate, today);
     if (error) errors[step.id] = error;
     if (error || isEmpty(value)) continue;
     answers[step.id] = value as Value;
-    if (step.role) fields[step.role] = value as Value;
+    const derived = step.type === 'birthdate' ? ageOn(value as string, festivalDate ?? today)! : value as Value;
+    ruleValues[step.id] = derived;
+    if (step.role) fields[step.role] = derived;
   }
   return { answers, visible, fields, errors };
 }
@@ -174,10 +212,10 @@ export function configIssues(config: FormConfig): string[] {
     if (isChoice(step.type) && (!step.options.length || step.options.length > 30 || new Set(step.options.map(option => option.id)).size !== step.options.length || step.options.some(option => !idPattern.test(option.id) || !labels(option.label)))) errors.push(label + ' skal have 1–30 forskellige valgmuligheder med begge oversættelser.');
     if ([step.min, step.max, step.increment].some(value => value != null && !Number.isFinite(value)) || (step.min != null && step.max != null && step.min > step.max) || (step.increment != null && step.increment <= 0)) errors.push(label + ' har ugyldige grænser.');
     if (step.type === 'rating' && (!Number.isInteger(step.min ?? 1) || !Number.isInteger(step.max ?? 5) || (step.max ?? 5) - (step.min ?? 1) > 20 || (step.max ?? 5) < (step.min ?? 1))) errors.push(label + ' skal have en heltalsskala med højst 21 værdier.');
-    if (step.default != null && fieldError(step, step.default)) errors.push(label + ' har en ugyldig standardværdi.');
+    if (step.default != null && (step.type === 'birthdate' || fieldError(step, step.default))) errors.push(label + ' har en ugyldig standardværdi.');
     if (step.type === 'consent' && step.default === true) errors.push(label + ' må ikke have et forudvalgt samtykke.');
     if (step.role) {
-      if (rolesSeen.has(step.role) || step.type !== roleType[step.role]) errors.push(label + ' har et ugyldigt eller dobbelt datafelt.');
+      if (rolesSeen.has(step.role) || (step.type !== roleType[step.role] && !(step.role === 'age' && step.type === 'birthdate'))) errors.push(label + ' har et ugyldigt eller dobbelt datafelt.');
       rolesSeen.add(step.role);
       if (['age', 'name', 'email'].includes(step.role) && (!step.required || step.conditions.length)) errors.push(label + ' skal altid vises og være påkrævet.');
       if (['name', 'email', 'phone'].includes(step.role) && !config.contact.includes(step)) errors.push(label + ' hører til under kontaktfelter.');

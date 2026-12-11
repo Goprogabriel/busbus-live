@@ -75,7 +75,7 @@ Set `BUSBUDS_ALLOWED_ORIGINS` to a comma-separated list of trusted HTTPS origins
 
 Configure Cloudflare Turnstile with the public hostname. Set `BUSBUDS_TURNSTILE_SITE_KEY` and `BUSBUDS_TURNSTILE_SECRET` as Edge Function secrets. The site key is sent to the browser. The server checks the action and hostname with Siteverify before accepting an application. Alternatively, set `BUSBUDS_CHALLENGE_MODE=proof` for the built-in session-bound work challenge. Both modes use database-backed request limits. When neither mode is available, the hosted endpoint keeps intake closed. [Turnstile verification](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)
 
-SQL determines the under-18 split and reads the current availability for the submitted version's year in the same transaction that writes the application. An opaque session token pins the published version and allows safe retries. Refreshing after submission restores the receipt during the configured session lifetime. Before submission, answers are held in memory. Refreshing before submission requires filling in the answers again.
+Applicants enter a date of birth. SQL uses the configured festival opening day to decide whether an applicant is under 18, then checks the waiting-list availability and writes the application in the same transaction. The admin application list and details show age today in the Copenhagen time zone and age on the season's configured first day. Earlier applications that only collected a numeric age retain their age at submission. An opaque session token pins the published version and allows safe retries. Refreshing after submission restores the receipt during the configured session lifetime. Before submission, answers are held in memory. Refreshing before submission requires filling in the answers again.
 
 ### Retention
 
@@ -93,8 +93,9 @@ Replace the example privacy notice and review the configured retention with Busb
 1. Open **Formularbygger** and choose **Kopiér til kladde**. Pick a source version and enter the new festival year.
 2. Fill in Danish and English copy on the draft. The content editor has separate text inputs for each language. Configure contact fields, front-page copy, review copy and all four outcomes in the draft. Use the preview language menu, choose the phone or desktop layout, or select **Test flowet** to answer the draft.
 3. Drag the handle to reorder steps. Arrow buttons offer keyboard and touch reordering. The flow list shows the source question for every branch. A step that depends on an earlier answer stays after its source.
-4. Save the draft, publish a version, or publish and select it for the front page. To restore an old version, copy it into a new draft and publish the copy.
-5. On **Ventelister**, verify the two age categories and use **Åbn for ansøgninger**. A full category still accepts applications and gives its own receipt. Administrative applicant statuses are separate from availability.
+4. In **Indstillinger**, set **Festivalens første dag** for the selected year. The 2027 default is 26 June.
+5. Save the draft, publish a version, or publish and select it for the front page. To restore an old version, copy it into a new draft and publish the copy.
+6. On **Ventelister**, verify the two age categories and use **Åbn for ansøgninger**. A full category still accepts applications and gives its own receipt. Administrative applicant statuses are separate from availability.
 
 Forms use stable field and option IDs. Published snapshots are immutable and existing applications retain their version. Existing sessions keep their version until the session expires. Dates and the dashboard's chart use Europe/Copenhagen. Group names match by case and whitespace. Other variations are merged manually while retaining the submitted names. The group timing metric measures elapsed time between successive applications within a group.
 

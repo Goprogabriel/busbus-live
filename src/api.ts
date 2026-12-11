@@ -8,6 +8,7 @@ export interface PublicSession {
   token: string;
   config: FormConfig;
   year: number;
+  festivalDate?: string;
   siteKey: string;
   challenge?: string;
   receipt?: Submission;
@@ -33,6 +34,7 @@ export interface Site {
 }
 export interface Season {
   year: number;
+  starts_on: string | null;
   minor: Availability;
   adult: Availability;
 }
@@ -47,6 +49,10 @@ export interface Application {
   email: string;
   phone: string | null;
   age: number;
+  birth_date: string | null;
+  age_today: number | null;
+  age_at_festival: number | null;
+  festival_starts_on: string | null;
   category: Category;
   availability: Availability;
   outcome: Outcome;
@@ -83,6 +89,9 @@ export const categoryLabel = { minor: 'Under 18', adult: '18 år og derover' };
 export const outcomeLabel: Record<Outcome, string> = {
   minor_open: 'Under 18 · Åben', minor_full: 'Under 18 · Fuld', adult_open: '18+ · Åben', adult_full: '18+ · Fuld',
 };
+export const calendarDate = (value: string, locale = 'da-DK') =>
+  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'));
+
 export const date = (value: string) => new Intl.DateTimeFormat('da-DK', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Copenhagen' }).format(new Date(value));
 
 export class ApplyError extends Error {
@@ -105,7 +114,7 @@ async function edge<T>(body: object): Promise<T> {
 }
 
 export const startApplication = (token?: string) => edge<PublicSession | { config?: FormConfig; closed: true }>({ action: 'start', token });
-export const submitApplication = (data: { token: string; answers: Answers; language: Language; acknowledgement: boolean; proof: string }) =>
+export const submitApplication = (data: { token: string; festivalDate?: string; answers: Answers; language: Language; acknowledgement: boolean; proof: string }) =>
   edge<Submission>({ action: 'submit', ...data });
 
 export function unwrap<T>(result: { data: T; error: { message: string } | null }): T {

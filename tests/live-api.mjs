@@ -22,9 +22,9 @@ let nonce = 0;
 while (!createHash('sha256').update(start.body.challenge + ':' + nonce).digest('hex').startsWith('0000')) nonce++;
 const payload = {
   action: 'submit', token: start.body.token, acknowledgement: true, language: 'en', proof: String(nonce),
-  answers: { age: 17, participation: false, experience: false, 'full-name': 'Busbuds QA Fictional', email, 'group-name': 'Hidden branch' },
+  answers: { age: '2009-06-27', participation: false, experience: false, 'full-name': 'Busbuds QA Fictional', email, 'group-name': 'Hidden branch' },
 };
-assert.equal((await apply({ ...payload, answers: { ...payload.answers, age: 17.5 } })).status, 422);
+assert.equal((await apply({ ...payload, answers: { ...payload.answers, age: '2009-02-30' } })).status, 422);
 assert.equal((await apply({ ...payload, proof: '' })).body.code, 'challenge');
 const submitted = await apply(payload);
 assert.equal(submitted.status, 200);

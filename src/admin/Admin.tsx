@@ -20,7 +20,7 @@ const tabs = [
   { id: 'settings', name: 'Indstillinger', icon: Settings2 },
 ] as const;
 const fallbackSite: Site = { live_version: null, accepting: false, retention_days: 365, session_hours: 24 };
-const fallbackSeason = { year: 2027, minor: 'open', adult: 'open' } as const;
+const fallbackSeason = { year: 2027, starts_on: null, minor: 'open', adult: 'open' } as const;
 
 export default function Admin({ route }: { route: string }) {
   const [session, setSession] = useState<Session | null | undefined>();
@@ -85,7 +85,7 @@ function Workspace({ route, email }: { route: string; email: string }) {
   const validId = /^[a-f0-9-]{36}$/i;
   const { data, error, loading } = useQuery(async () => {
     const [seasons, versions, site] = await Promise.all([
-      db.from('busbuds_seasons').select('year,minor,adult').order('year', { ascending: false }),
+      db.from('busbuds_seasons').select('year,minor,adult,starts_on').order('year', { ascending: false }),
       db.from('busbuds_versions').select('*').order('created_at', { ascending: false }),
       db.from('busbuds_site').select('live_version,accepting,retention_days,session_hours').eq('id', true).single(),
     ]);
@@ -140,8 +140,8 @@ function Workspace({ route, email }: { route: string; email: string }) {
                 <Applications key={season.year + group} year={season.year} versions={versions} revision={revision} group={validId.test(group) ? group : ''} refresh={refresh} />;
             }
             case 'groups': return <Groups key={season.year} year={season.year} revision={revision} refresh={refresh} />;
-            case 'builder': case 'completion': return <Builder key={page.id} versions={versions} site={site} season={season.year} mode={page.id} refresh={refresh} />;
-            case 'settings': return <SiteSettings key={site.session_hours + ':' + site.retention_days} site={site} versions={versions} refresh={refresh} />;
+            case 'builder': case 'completion': return <Builder key={page.id} versions={versions} site={site} season={season.year} festivalDate={season.starts_on ?? undefined} mode={page.id} refresh={refresh} />;
+            case 'settings': return <SiteSettings key={site.session_hours + ':' + site.retention_days} site={site} versions={versions} season={season} refresh={refresh} />;
           }
         })()}
       </main>
@@ -149,16 +149,17 @@ function Workspace({ route, email }: { route: string; email: string }) {
   </div>;
 }
 
-function SiteSettings({ site, versions, refresh }: { site: Site; versions: Version[]; refresh: () => void }) {
+function SiteSettings({ site, versions, season, refresh }: { site: Site; versions: Version[]; season: Season; refresh: () => void }) {
   const [hours, setHours] = useState(String(site.session_hours));
   const [days, setDays] = useState(String(site.retention_days));
   const [confirm, setConfirm] = useState(false);
   const action = useAction(refresh);
   const live = versions.find(item => item.id === site.live_version);
   return <>
-    <div className="page-heading"><div><h1>Indstillinger</h1><p>Styr modtagelse, formularsessioner og opbevaring af ansøgninger.</p></div></div>
+    <div className="page-heading"><div><h1>Indstillinger</h1><p>Styr festivaldato, modtagelse og opbevaring af ansøgninger.</p></div></div>
     {!confirm && action.feedback()}
     <div className="detail-grid">
+      <FestivalDateSetting key={season.year} season={season} refresh={refresh} />
       <section className="panel detail-panel"><h2>Offentlig formular</h2>
         <dl><dt>Liveversion</dt><dd>{live ? live.season_year + ' · ' + (live.published_at ? date(live.published_at) : '') : 'Ingen version valgt'}</dd>
           <dt>Modtagelse</dt><dd>{site.accepting ? 'Åben' : 'Lukket'}</dd></dl>
@@ -187,4 +188,23 @@ function SiteSettings({ site, versions, refresh }: { site: Site; versions: Versi
       }}>Slet permanent</button>
     </Dialog>}
   </>;
+}
+
+function FestivalDateSetting({ season, refresh }: { season: Season; refresh: () => void }) {
+  const [start, setStart] = useState(season.starts_on ?? '');
+  const action = useAction(refresh);
+  const changed = Boolean(start) && start !== season.starts_on;
+  return <section className="panel detail-panel"><h2>Roskilde Festival {season.year}</h2>
+    <p>Datoen bruges til at beregne alderen ved festivalstart og vælge venteliste for nye ansøgninger.</p>
+    <form className="admin-form" onSubmit={event => {
+      event.preventDefault();
+      if (!changed) return;
+      void action.run(async () => unwrap(await db.from('busbuds_seasons').update({ starts_on: start }).eq('year', season.year).select('year').single()), 'Festivaldatoen er gemt.');
+    }}>
+      <label>Festivalens første dag<input type="date" min={season.year + '-01-01'} max={season.year + '-12-31'}
+        value={start} onChange={event => setStart(event.target.value)} required /></label>
+      <button className="button primary" disabled={!changed || action.busy}>Gem festivaldato</button>
+    </form>
+    {action.feedback()}
+  </section>;
 }

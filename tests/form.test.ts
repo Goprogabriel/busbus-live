@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageCategory, configIssues, fieldError, getOutcome, matches, resolve, safeLink } from '../supabase/functions/_shared/form.ts';
-import { example, typeDemo } from '../src/example.ts';
+import { ageCategory, ageOn, copenhagenDate, configIssues, fieldError, getOutcome, matches, resolve, safeLink } from '../supabase/functions/_shared/form.ts';
+import { example, exampleFestivalDate, typeDemo } from '../src/example.ts';
 
 const contact = { 'full-name': 'Example Volunteer', email: 'fictional@example.invalid' };
-const individual = { age: 17, participation: false, experience: false, ...contact };
+const individual = { age: '2009-06-27', participation: false, experience: false, ...contact };
 
 test('all four outcomes and exact age boundary', () => {
   assert.equal(ageCategory(17), 'minor');
@@ -13,6 +13,20 @@ test('all four outcomes and exact age boundary', () => {
   assert.equal(getOutcome(18, { minor: 'open', adult: 'full' }), 'adult_full');
   assert.equal(getOutcome(17, { minor: 'full', adult: 'open' }), 'minor_full');
   assert.equal(getOutcome(18, { minor: 'full', adult: 'open' }), 'adult_open');
+});
+
+test('date of birth gives different ages today and on opening day', () => {
+  assert.equal(ageOn('2009-06-26', '2026-12-11'), 17);
+  assert.equal(ageOn('2009-06-26', exampleFestivalDate), 18);
+  assert.equal(ageOn('2009-06-27', exampleFestivalDate), 17);
+  assert.equal(ageOn('2008-02-29', '2026-02-28'), 17);
+  assert.equal(ageOn('2008-02-29', '2026-03-01'), 18);
+  assert.equal(ageOn('2009-02-29', exampleFestivalDate), undefined);
+  assert.equal(copenhagenDate(new Date('2027-06-25T22:30:00Z')), '2027-06-26');
+  const result = resolve(example, { ...individual, age: '2009-06-26' }, false, exampleFestivalDate, '2026-12-11');
+  assert.equal(result.fields.age, 18);
+  assert.equal(result.answers.age, '2009-06-26');
+  assert.equal(resolve(example, { ...individual, age: '2027-01-01' }, false, exampleFestivalDate, '2026-12-11').errors.age, 'invalidError');
 });
 
 test('both starter configurations are valid and available in two languages', () => {
@@ -49,9 +63,9 @@ test('AND/OR logic and comparisons preserve false and zero', () => {
   const form = structuredClone(example);
   const info = form.steps.at(-1)!;
   info.conditions = [{ source: 'age', op: 'gt', value: 17 }, { source: 'experience', op: 'eq', value: true }];
-  assert.equal(resolve(form, { ...individual, age: 18 }).visible.includes(info), false);
+  assert.equal(resolve(form, { ...individual, age: '2009-06-26' }, false, exampleFestivalDate, '2026-12-11').visible.includes(info), false);
   info.mode = 'or';
-  assert.equal(resolve(form, { ...individual, age: 18 }).visible.includes(info), true);
+  assert.equal(resolve(form, { ...individual, age: '2009-06-26' }, false, exampleFestivalDate, '2026-12-11').visible.includes(info), true);
   assert.equal(matches({ source: 'x', op: 'empty' }, false), false);
   assert.equal(matches({ source: 'x', op: 'lt', value: 1 }, 0), true);
   assert.equal(matches({ source: 'x', op: 'includes', value: 'late' }, ['early', 'late']), true);

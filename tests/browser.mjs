@@ -4,7 +4,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
-import { example } from '../src/example.ts';
+import { example, exampleFestivalDate } from '../src/example.ts';
 
 const directory = resolve('dist');
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.html': 'text/html' };
@@ -45,13 +45,15 @@ try {
     await page.route('**/functions/v1/apply', async route => {
       const body = route.request().postDataJSON();
       if (body.action === 'start') {
-        return route.fulfill({ json: { token: 'a'.repeat(64), config: example, siteKey: '', year: 2027, receipt: submission } });
+        return route.fulfill({ json: { token: 'a'.repeat(64), config: example, siteKey: '', year: 2027, festivalDate: exampleFestivalDate, receipt: submission } });
       }
       assert.equal(body.token, 'a'.repeat(64));
       assert.equal(body.acknowledgement, true);
       assert.equal(body.answers.participation, false);
       assert.equal(Object.hasOwn(body.answers, 'group-name'), false);
       assert.equal(body.language, 'en');
+      assert.equal(body.answers.age, '2010-06-26');
+      assert.equal(body.festivalDate, exampleFestivalDate);
       submission = { reference: 'BB-TEST', outcome: 'minor_full' };
       return route.fulfill({ json: submission });
     });
@@ -62,8 +64,8 @@ try {
     await page.getByRole('button', { name: 'Start application' }).click();
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('alert').getByText('Complete this field to continue.').waitFor();
-    await page.getByRole('spinbutton', { name: 'How old are you?' }).fill('17');
-    await page.getByRole('spinbutton', { name: 'How old are you?' }).press('Enter');
+    await page.getByLabel('What is your date of birth?').fill('2009-06-27');
+    await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('radio', { name: 'Yes', exact: true }).locator('..').click();
     await page.getByRole('textbox', { name: 'What is your group called?' }).fill('Fictional group');
     await screenshot(page, tag + '-question');
@@ -76,8 +78,8 @@ try {
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('heading', { name: 'Review your application' }).waitFor();
     assert.equal(await page.getByText('Fictional group').count(), 0);
-    await page.getByRole('button', { name: 'Edit answer · How old are you?' }).click();
-    await page.getByRole('spinbutton').fill('16');
+    await page.getByRole('button', { name: 'Edit answer · What is your date of birth?' }).click();
+    await page.getByLabel('What is your date of birth?').fill('2010-06-26');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('checkbox', { name: 'I have read how my information is used.' }).check();
     await page.getByRole('button', { name: 'Submit application' }).click();
@@ -99,6 +101,7 @@ try {
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const token = encode({ alg: 'HS256' }) + '.' + encode({ sub: identity.id, aud: 'authenticated', exp }) + '.test';
     let allowAdmin = false;
+    let season = { year: 2027, minor: 'open', adult: 'full', starts_on: exampleFestivalDate };
     let version = {
       id: 'cc6a45e8-0ddc-4c79-9a72-598be78f2027', season_year: 2027, config: structuredClone(example),
       revision: 1, published_at: null, created_at: '2026-12-11T08:30:00Z', updated_at: '2026-12-11T08:30:00Z',
@@ -112,7 +115,18 @@ try {
         case 'user': return route.fulfill({ ...opts, json: identity });
         case 'logout': return route.fulfill({ ...opts, status: 204 });
         case 'busbuds_is_admin': return route.fulfill({ ...opts, json: allowAdmin });
-        case 'busbuds_seasons': return route.fulfill({ ...opts, json: [{ year: 2027, minor: 'open', adult: 'full' }] });
+        case 'busbuds_seasons':
+          if (route.request().method() === 'PATCH') {
+            season = { ...season, ...route.request().postDataJSON() };
+            return route.fulfill({ ...opts, json: { year: season.year } });
+          }
+          return route.fulfill({ ...opts, json: [season] });
+        case 'busbuds_group_report': return route.fulfill({ ...opts, json: [] });
+        case 'busbuds_search': return route.fulfill({ ...opts, json: { total: 1, rows: [{
+          id: '20000000-0000-0000-0000-000000000001', full_name: 'Eksempel Ansøger',
+          email: 'fictional@example.invalid', age_today: 17, age_at_festival: 18,
+          category: 'adult', status: 'new', outcome: 'adult_open', created_at: '2026-12-11T08:30:00Z', answers: {},
+        }] } });
         case 'busbuds_versions':
           if (route.request().method() === 'PATCH') {
             version = { ...version, ...route.request().postDataJSON(), revision: version.revision + 1 };
@@ -135,7 +149,7 @@ try {
     await page.getByRole('button', { name: 'Log ind', exact: true }).click();
     await page.getByRole('heading', { name: 'Formularbygger', exact: true }).waitFor();
     if (tag === 'desktop') {
-      const first = page.locator('.flow-item').filter({ hasText: 'Hvor gammel er du?' });
+      const first = page.locator('.flow-item').filter({ hasText: 'Hvornår er du født?' });
       const information = page.locator('.flow-item').filter({ hasText: 'Søger du sammen med andre?' }).filter({ hasNotText: 'Vis hvis' });
       await information.locator('.grip').scrollIntoViewIfNeeded();
       const from = await information.locator('.grip').boundingBox();
@@ -161,6 +175,18 @@ try {
     await page.getByRole('button', { name: 'Mobil', exact: true }).click();
     await screenshot(page, tag + '-builder');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.goto(origin + '#/admin/settings');
+    const festivalStart = page.getByLabel('Festivalens første dag');
+    assert.equal(await festivalStart.inputValue(), exampleFestivalDate);
+    await festivalStart.fill('2027-06-27');
+    await page.getByRole('button', { name: 'Gem festivaldato' }).click();
+    await page.getByText('Festivaldatoen er gemt.').waitFor();
+    assert.equal(season.starts_on, '2027-06-27');
+    await page.goto(origin + '#/admin/applications');
+    await page.getByRole('columnheader', { name: 'Alder i dag' }).waitFor();
+    await page.getByRole('columnheader', { name: 'Alder ved festivalstart' }).waitFor();
+    await page.getByRole('cell', { name: '17', exact: true }).waitFor();
+    await page.getByRole('cell', { name: '18', exact: true }).waitFor();
     await page.close();
     process.stdout.write('PASS admin authentication and form builder on ' + tag + '\n');
   }

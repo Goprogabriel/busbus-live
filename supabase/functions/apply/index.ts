@@ -113,7 +113,7 @@ Deno.serve(async request => {
       return respond({ code: 'limited' }, 429);
     }
     if (isStart) {
-      type Start = { config?: FormConfig; closed?: boolean; receipt?: object; stale?: boolean };
+      type Start = { config?: FormConfig; festivalDate?: string; closed?: boolean; receipt?: object; stale?: boolean };
       let session = await rpc<Start>('start', { hash, resume: Boolean(token) });
       if (session.stale) {
         sessionToken = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -125,27 +125,32 @@ Deno.serve(async request => {
       return respond({ ...session, token: sessionToken, siteKey: useTurnstile ? siteKey : '',
         challenge: useProof && !session.receipt ? await challengeFor(await digest(sessionToken)) : '' });
     }
-    const session = await rpc<{ config: FormConfig; reference?: string; outcome?: string } | null>('session', { hash });
+    const session = await rpc<{ config: FormConfig; festivalDate?: string; reference?: string; outcome?: string } | null>('session', { hash });
     if (!session) return respond({ code: 'expired' }, 410);
     if (session.reference) return respond({ reference: session.reference, outcome: session.outcome });
     if (!configured) return respond({ code: 'closed' }, 409);
     if (body.acknowledgement !== true || !['da', 'en'].includes(body.language) ||
       !body.answers || typeof body.answers !== 'object' || Array.isArray(body.answers)) return respond({ code: 'invalid' }, 422);
     if (configIssues(session.config).length) return respond({ code: 'unavailable' }, 503);
-    const { answers, fields, errors } = resolve(session.config, body.answers);
+    const usesBirthDate = [...session.config.steps, ...session.config.contact].some(step => step.role === 'age' && step.type === 'birthdate');
+    if (usesBirthDate && !session.festivalDate) return respond({ code: 'closed' }, 409);
+    if (usesBirthDate && body.festivalDate != null && body.festivalDate !== session.festivalDate) {
+      return respond({ code: 'expired' }, 410);
+    }
+    const { answers, fields, errors } = resolve(session.config, body.answers, false, session.festivalDate ?? undefined);
     if (Object.keys(errors).length || typeof fields.age !== 'number' || typeof fields.name !== 'string' ||
       typeof fields.email !== 'string') return respond({ code: 'invalid' }, 422);
     if (!await verify(body.proof, origin, hash)) return respond({ code: 'challenge' }, 422);
 
-    const saved = await rpc<{ code?: 'closed' | 'expired'; reference?: string; outcome?: string }>('submit', {
+    const saved = await rpc<{ code?: 'closed' | 'expired' | 'invalid'; reference?: string; outcome?: string }>('submit', {
       hash,
       payload: {
-        answers, age: fields.age, name: fields.name, email: fields.email, phone: fields.phone,
+        answers, age: fields.age, festivalDate: session.festivalDate, name: fields.name, email: fields.email, phone: fields.phone,
         isGroup: fields.participation === true, group: fields.group, experience: fields.experience,
         language: body.language,
       },
     });
-    if (saved.code) return respond({ code: saved.code }, saved.code === 'expired' ? 410 : 409);
+    if (saved.code) return respond({ code: saved.code }, saved.code === 'expired' ? 410 : saved.code === 'invalid' ? 422 : 409);
     if (!saved.reference) throw new Error('Missing receipt');
     return respond(saved);
   } catch (error) {

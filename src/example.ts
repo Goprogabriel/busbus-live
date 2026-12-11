@@ -1,4 +1,6 @@
-import { bilingual as t, makeStep, outcomes, type Completion, type FormConfig, type Step } from '../supabase/functions/_shared/form.ts';
+import { bilingual as t, birthDateHelp, birthDateTitle, makeStep, outcomes, type Completion, type FormConfig, type Step } from '../supabase/functions/_shared/form.ts';
+
+export const exampleFestivalDate = '2027-06-26';
 
 const question = (id: string, type: Step['type'], da: string, en: string, extra: Partial<Step> = {}): Step => ({
   ...makeStep(id, type, t(da, en)), ...extra,
@@ -42,9 +44,8 @@ export const example: FormConfig = {
     optional: t('Valgfrit', 'Optional'),
   },
   steps: [
-    question('age', 'age', 'Hvor gammel er du?', 'How old are you?', {
-      role: 'age', min: 0, max: 120, required: true, filter: true,
-      help: t('Skriv din alder i hele år.', 'Enter your age in whole years.'),
+    question('age', 'birthdate', birthDateTitle.da, birthDateTitle.en, {
+      role: 'age', min: 0, max: 120, required: true, help: birthDateHelp,
     }),
     question('participation', 'yesno', 'Søger du sammen med andre?', 'Are you applying as a group?', {
       role: 'participation', required: true, filter: true, auto: true,

@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { displayValue } from '../PublicForm';
 import {
-  categoryLabel, date, download, exportCsv, outcomeLabel, statusLabel, statuses, unwrap,
+  calendarDate, categoryLabel, date, download, exportCsv, outcomeLabel, statusLabel, statuses, unwrap,
   type Application, type Group, type History, type Note, type Status, type Version,
 } from '../api';
 import { isBoolean, isChoice, isNumeric, say, type Step, type Value } from '../../supabase/functions/_shared/form.ts';
@@ -17,8 +17,9 @@ const standardColumns = [
   column('full_name', 'Navn', a => a.full_name, a => <a href={'#/admin/applications/' + a.id}>{a.full_name}</a>),
   column('email', 'E-mail', a => a.email),
   column('phone', 'Telefon', a => a.phone),
-  column('age', 'Alder', a => a.age),
-  column('category', 'Alderskategori', a => categoryLabel[a.category]),
+  column('age_today', 'Alder i dag', a => a.age_today),
+  column('age_at_festival', 'Alder ved festivalstart', a => a.age_at_festival),
+  column('category', 'Ventelistegruppe ved tilmelding', a => categoryLabel[a.category]),
   column('is_group', 'Gruppeansøger', a => a.is_group ? 'Ja' : 'Nej'),
   column('original_group_name', 'Gruppenavn', a => a.original_group_name),
   column('experienced', 'Erfaring', a => a.experienced === null ? '—' : a.experienced ? 'Ja' : 'Nej'),
@@ -28,8 +29,8 @@ const standardColumns = [
 ];
 const pageSize = 30;
 const filterLabels: Record<string, string> = {
-  status: 'Status', category: 'Alderskategori', outcome: 'Kvittering', group: 'Gruppe', isGroup: 'Gruppeansøger', experience: 'Erfaring',
-  minAge: 'Alder fra', maxAge: 'Alder til', from: 'Dato fra', to: 'Dato til',
+  status: 'Status', category: 'Ventelistegruppe ved tilmelding', adultToday: 'Alder i dag', adultAtFestival: 'Alder ved festivalstart', outcome: 'Kvittering', group: 'Gruppe', isGroup: 'Gruppeansøger', experience: 'Erfaring',
+  minAge: 'Registreret alder fra', maxAge: 'Registreret alder til', from: 'Dato fra', to: 'Dato til',
 };
 type DynamicRule = { id: string; op: string; value: Value };
 type Filters = Record<string, string>;
@@ -64,7 +65,7 @@ export default function Applications({ year, revision, versions, group, refresh 
   const steps = useMemo(() => {
     const seen = new Map<string, Step>();
     for (const version of versions.filter(item => item.season_year === year && item.published_at)) {
-      for (const field of [...version.config.steps, ...version.config.contact]) if (field.filter && !seen.has(field.id)) seen.set(field.id, field);
+      for (const field of [...version.config.steps, ...version.config.contact]) if (field.filter && field.role !== 'age' && !seen.has(field.id)) seen.set(field.id, field);
     }
     return [...seen.values()];
   }, [year, versions]);
@@ -141,7 +142,10 @@ export default function Applications({ year, revision, versions, group, refresh 
         }} />{item.label}</label>)}</div>}
       {showFilters && <div className="filter-grid">
         <label>Status<StatusSelect value={filters.status ?? ''} onChange={value => changeFilter('status', value)} /></label>
-        <label>Alderskategori<select value={filters.category ?? ''} onChange={event => changeFilter('category', event.target.value)}>
+        {(['adultToday', 'adultAtFestival'] as const).map(key => <label key={key}>{filterLabels[key]}<select value={filters[key] ?? ''} onChange={event => changeFilter(key, event.target.value)}>
+          <option value="">Alle aldre</option><option value="false">Under 18</option><option value="true">18 år og derover</option>
+        </select></label>)}
+        <label>Ventelistegruppe ved tilmelding<select value={filters.category ?? ''} onChange={event => changeFilter('category', event.target.value)}>
           <option value="">Alle aldre</option>{Object.entries(categoryLabel).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></label>
         <label>Kvittering<select value={filters.outcome ?? ''} onChange={event => changeFilter('outcome', event.target.value)}>
@@ -182,6 +186,7 @@ export default function Applications({ year, revision, versions, group, refresh 
         {Object.entries(filters).filter(([, value]) => value).map(([id, value]) => <button key={id} className="badge" onClick={() => changeFilter(id, '')}>
           {filterLabels[id]} · {id === 'status' ? statusLabel[value as Status] : id === 'category' ? categoryLabel[value as keyof typeof categoryLabel] :
             id === 'outcome' ? outcomeLabel[value as keyof typeof outcomeLabel] : id === 'group' ? groupList.data?.find(item => item.id === value)?.name ?? 'Valgt' :
+            id === 'adultToday' || id === 'adultAtFestival' ? categoryLabel[value === 'true' ? 'adult' : 'minor'] :
             value === 'true' ? 'Ja' : value === 'false' ? 'Nej' : value}<X size={13} /></button>)}
         {dynamic.filter(rule => rule.value !== '').map((rule, index) => <button className="badge" key={index} onClick={() => changeDynamic(dynamic.filter(item => item !== rule))}>
           {steps.find(item => item.id === rule.id)?.title.da} · {typeof rule.value === 'boolean' ? rule.value ? 'Ja' : 'Nej' :
@@ -237,7 +242,7 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
   const action = useAction(refresh);
   const { data, error, loading } = useQuery(async () => {
     const [application, notes, history] = await Promise.all([
-      db.from('busbuds_applications').select('*').eq('id', id).maybeSingle(),
+      db.from('busbuds_application_ages').select('*').eq('id', id).maybeSingle(),
       db.from('busbuds_notes').select('id,body,created_at').eq('application_id', id).order('created_at', { ascending: false }),
       db.from('busbuds_status_history').select('id,old_status,new_status,created_at').eq('application_id', id).order('created_at', { ascending: false }),
     ]);
@@ -252,7 +257,8 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
     <a className="text-link back-link" href="#/admin/applications"><ArrowLeft size={16} />Ansøgninger</a>
     <div className="page-heading"><div><h1>{item.full_name}</h1><p>{item.reference} · {date(item.created_at)}</p></div>
       <div className="inline wrap"><button className="button secondary" onClick={() => download(item.reference + '.json', JSON.stringify({
-        reference: item.reference, year: item.season_year, version: item.version_id, name: item.full_name, email: item.email, phone: item.phone, age: item.age, language: item.language,
+        reference: item.reference, year: item.season_year, version: item.version_id, name: item.full_name, email: item.email, phone: item.phone, age: item.age, birthDate: item.birth_date, ageToday: item.age_today,
+        ageAtFestival: item.age_at_festival, festivalStart: item.festival_starts_on, language: item.language,
         answers: Object.fromEntries((version ? [...version.config.steps, ...version.config.contact] : []).filter(step => Object.hasOwn(item.answers, step.id)).map(step => [
           step.id, { question: say(step.title, item.language), value: item.answers[step.id], display: displayValue(step, item.answers[step.id], version!.config, item.language) },
         ])), rawAnswers: item.answers, originalOutcome: item.outcome, status: item.status, submitted: item.created_at, notes, history,
@@ -263,7 +269,13 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
     <div className="detail-grid">
       <section className="panel detail-panel"><h2>Kontakt og status</h2>
         <dl><dt>E-mail</dt><dd>{item.email}</dd><dt>Telefon</dt><dd>{item.phone ?? '—'}</dd>
-          <dt>Alder</dt><dd>{item.age} · {categoryLabel[item.category]}</dd><dt>Gruppe</dt><dd>{item.original_group_name ?? '—'}</dd>
+          <dt>Fødselsdato</dt><dd>{item.birth_date ? calendarDate(item.birth_date) : 'Ingen fødselsdato registreret'}</dd>
+          <dt>Alder i dag</dt><dd>{item.age_today == null ? '—' : item.age_today + ' år'}</dd>
+          <dt>Alder ved festivalstart{item.festival_starts_on ? ' · ' + calendarDate(item.festival_starts_on) : ''}</dt>
+          <dd>{item.age_at_festival == null ? '—' : item.age_at_festival + ' år'}</dd>
+          {item.birth_date == null && <><dt>Alder ved tilmelding</dt><dd>{item.age} år</dd></>}
+          <dt>Ventelistegruppe ved tilmelding</dt><dd>{categoryLabel[item.category]}</dd>
+          <dt>Gruppe</dt><dd>{item.original_group_name ?? '—'}</dd>
           <dt>Oprindelig kvittering</dt><dd>{outcomeLabel[item.outcome]}</dd><dt>Formularversion</dt><dd>{item.season_year} · {version?.published_at ? date(version.published_at) : item.version_id}</dd>
         </dl>
         <label>Ansøgningsstatus<StatusSelect value={item.status} disabled={action.busy} onChange={status => {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { example } from '../src/example.ts';
+import { example, exampleFestivalDate } from '../src/example.ts';
 
 test('Edge challenge, server-side validation, filtered payload and idempotent retry', async context => {
   const values: Record<string, string> = {
@@ -27,8 +27,8 @@ test('Edge challenge, server-side validation, filtered payload and idempotent re
     const rpc = input.split('_').at(-1);
     switch (rpc) {
       case 'limit': return Response.json(!reducedLimit);
-      case 'start': return Response.json({ config: example, year: 2027, receipt: saved ? receipt : undefined });
-      case 'session': return Response.json({ config: example, ...(saved ? receipt : {}) });
+      case 'start': return Response.json({ config: example, year: 2027, festivalDate: exampleFestivalDate, receipt: saved ? receipt : undefined });
+      case 'session': return Response.json({ config: example, festivalDate: exampleFestivalDate, ...(saved ? receipt : {}) });
       case 'submit':
         saved = body.payload;
         return Response.json(receipt);
@@ -51,14 +51,15 @@ test('Edge challenge, server-side validation, filtered payload and idempotent re
   while (!createHash('sha256').update(started.challenge + ':' + candidate).digest('hex').startsWith('0000')) candidate++;
   const submission = {
     action: 'submit', token: started.token, language: 'en', acknowledgement: true, proof: String(candidate),
-    answers: { age: 17, 'full-name': 'Example Volunteer', email: 'fictional@example.invalid', participation: false, 'group-name': 'Hidden answer' },
+    answers: { age: '2009-06-26', 'full-name': 'Example Volunteer', email: 'fictional@example.invalid', participation: false, 'group-name': 'Hidden answer' },
   };
   assert.equal((await request(submission)).status, 422, 'Missing required visible question');
   submission.answers = { ...submission.answers, ...{ experience: false } };
   assert.equal((await request({ ...submission, proof: '' })).status, 422, 'Missing bot proof');
   assert.equal((await request({ ...submission, acknowledgement: false })).status, 422, 'Missing privacy acknowledgement');
+  assert.equal((await request({ ...submission, festivalDate: '2027-06-28' })).status, 410);
   assert.deepEqual(await (await request(submission)).json(), receipt);
-  assert.equal((saved as { age?: number } | undefined)?.age, 17);
+  assert.equal((saved as { age?: number } | undefined)?.age, 18);
   assert.equal((saved as { answers?: Record<string, unknown> } | undefined)?.answers?.['group-name'], undefined);
   assert.deepEqual(await (await request({ ...submission, proof: '' })).json(), receipt);
   reducedLimit = true;
