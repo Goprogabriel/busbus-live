@@ -1,14 +1,15 @@
 import { db } from './db';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Eye, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Eye, GitBranch, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { FormExperience } from '../PublicForm';
 import { date, outcomeLabel, unwrap, type Site, type Version } from '../api';
 import { example, typeDemo } from '../example';
 import {
-  bilingual, configIssues, isInfo, makeStep, operators, outcomes, say, withBirthDates,
+  bilingual, configIssues, isChoice, isInfo, makeStep, operators, outcomes, say, withBirthDates,
   type FieldType, type Language, type Outcome, type Step,
 } from '../../supabase/functions/_shared/form.ts';
-import { CompletionFields, CopyFields, StepFields, operatorNames, typeNames } from './BuilderFields';
+import { CompletionFields, CopyFields, QuestionContent, QuestionLogic, QuestionSettings, operatorNames, typeNames } from './BuilderFields';
+import { ContentPicker, StepTypeIcon } from './BuilderPicker';
 import { Dialog, Empty, Notice, useAction } from './ui';
 import './builder.css';
 
@@ -33,6 +34,12 @@ export function Builder({ versions, site, season, festivalDate, mode, refresh }:
   const [source, setSource] = useState(displayed?.id ?? 'example');
   const action = useAction(refresh);
   const version = relevant.find(item => item.id === selectedVersion) ?? displayed;
+
+  function openCopy() {
+    setCopyYear(String(season));
+    setSource(version?.id ?? 'example');
+    showCopy(true);
+  }
 
   async function copy() {
     const year = Number(copyYear);
@@ -72,13 +79,13 @@ export function Builder({ versions, site, season, festivalDate, mode, refresh }:
             {item.id === site.live_version ? 'På forsiden' : item.published_at ? 'Udgivet' : 'Kladde'} · {date(item.created_at)}
           </option>)}</select>
         </label>}
-        <button className="button secondary" onClick={() => { setCopyYear(String(season)); setSource(version?.id ?? 'example'); showCopy(true); }}>
+        <button className="button secondary" onClick={openCopy}>
           <Plus size={16} aria-hidden />Ny kladde
         </button>
       </div>
     </header>
     {!copyDialog && action.feedback()}
-    {version ? <Editor key={version.id} version={version} site={site} festivalDate={festivalDate} mode={mode} refresh={refresh} onDirty={setHasEdits} />
+    {version ? <Editor key={version.id} version={version} site={site} festivalDate={festivalDate} mode={mode} refresh={refresh} onDirty={setHasEdits} onEditPublished={openCopy} />
       : <Empty title="Ingen formular for dette år">Brug Ny kladde til at vælge en skabelon eller kopiere en tidligere formular.</Empty>}
     {copyDialog && <Dialog title="Opret en kladde" close={() => showCopy(false)}>
       <form className="admin-form" onSubmit={event => { event.preventDefault(); void copy(); }}>
@@ -93,8 +100,9 @@ export function Builder({ versions, site, season, festivalDate, mode, refresh }:
   </div>;
 }
 
-function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
-  version: Version; site: Site; festivalDate?: string; mode: 'builder' | 'completion'; refresh: () => void; onDirty: (dirty: boolean) => void;
+function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPublished }: {
+  version: Version; site: Site; festivalDate?: string; mode: 'builder' | 'completion'; refresh: () => void;
+  onDirty: (dirty: boolean) => void; onEditPublished: () => void;
 }) {
   const [config, setConfig] = useState(version.config);
   const [saved, setSaved] = useState(version.config);
@@ -108,8 +116,11 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
   const [phone, setPhone] = useState(false);
   const [play, setPlay] = useState(false);
   const [issueList, setIssueList] = useState<string[]>([]);
+  const [addTo, setAddTo] = useState<'steps' | 'contact'>();
+  const [showLogic, setShowLogic] = useState(false);
   const drag = useRef<string | null>(null);
   const workHeader = useRef<HTMLElement>(null);
+  const focusNewTitle = useRef(false);
   const [drop, setDrop] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [goLive, setGoLive] = useState(true);
@@ -123,14 +134,21 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
   const isContact = config.contact.some(step => step.id === selected);
   const sectionName = isContact ? 'contact' : 'steps';
   const dependencies = current ? all.slice(0, all.indexOf(current)).filter(step => !isInfo(step)) : [];
-  const stepTitle = current ? say(current.title, language) || (isInfo(current) ? 'Ny informationsside' : 'Nyt spørgsmål')
+  const stepTitle = current ? typeNames[current.type]
     : fixedSteps[selected as keyof typeof fixedSteps] ?? 'Velkomst';
+  const missingText = current && (['da', 'en'] as const).filter(lang => !current.title[lang].trim() ||
+    (isChoice(current.type) && current.options.some(option => !option.label[lang].trim())));
 
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => {
     if (panel === 'steps') return;
     if (window.matchMedia('(max-width: 720px)').matches) workHeader.current?.scrollIntoView({ block: 'nearest' });
     else workHeader.current?.parentElement?.scrollTo({ top: 0 });
+    if (focusNewTitle.current) {
+      focusNewTitle.current = false;
+      const frame = requestAnimationFrame(() => workHeader.current?.parentElement?.querySelector<HTMLTextAreaElement>('.question-title textarea')?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
   }, [panel, selected]);
 
   useEffect(() => {
@@ -175,6 +193,7 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
   function editStep(id: string, stayInPreview = false) {
     setSelected(id);
     setPlay(false);
+    setShowLogic(false);
     setIssueList([]);
     if (id === 'contact' || config.contact.some(step => step.id === id)) setContactOpen(true);
     setPanel(previous => stayInPreview && previous === 'preview' ? 'preview' : 'edit');
@@ -185,9 +204,20 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
     setPanel('preview');
   }
 
-  function add(type: FieldType, list: 'steps' | 'contact' = 'steps') {
+  const addIndex = addTo ? config[addTo].findIndex(step => step.id === selected) : -1;
+  const addPosition = addTo ? addIndex >= 0 ? addIndex + 1 : addTo === 'steps' && selected === 'welcome' ? 0 : config[addTo].length : 0;
+  const addAfter = addTo && addPosition > 0 ? config[addTo][addPosition - 1] : undefined;
+
+  function add(type: FieldType) {
+    if (!addTo || locked) return;
     const step = makeStep(crypto.randomUUID(), type, bilingual());
-    setConfig({ ...config, [list]: [...config[list], step] });
+    if (isChoice(type)) step.options = [{ id: crypto.randomUUID(), label: bilingual() }];
+    const items = [...config[addTo]];
+    items.splice(addPosition, 0, step);
+    setConfig({ ...config, [addTo]: items });
+    if (addTo === 'contact') setContactOpen(true);
+    setAddTo(undefined);
+    focusNewTitle.current = true;
     editStep(step.id);
   }
 
@@ -207,8 +237,9 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
       return;
     }
     setConfig({ ...config, [sectionName]: config[sectionName].filter(step => step.id !== current.id) });
-    setSelected(isContact ? 'contact' : 'welcome');
-    setIssueList([]);
+    const siblings = config[sectionName];
+    const index = siblings.indexOf(current);
+    editStep(siblings[index + 1]?.id ?? siblings[index - 1]?.id ?? (isContact ? 'contact' : 'welcome'));
   }
 
   async function save(): Promise<number> {
@@ -263,8 +294,9 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
         }}
         onPointerCancel={() => { drag.current = null; setDrop(null); }}><GripVertical size={17} /></span>}
       <button className="flow-select" aria-pressed={selected === step.id} onClick={() => editStep(step.id, true)}>
-        <strong>{say(step.title, 'da') || (isInfo(step) ? 'Ny informationsside' : 'Nyt spørgsmål')}</strong>
-        <span className="flow-type">{typeNames[step.type]}</span>
+        <span className="flow-type-icon"><StepTypeIcon type={step.type} size={15} /></span>
+        <span><strong>{say(step.title, language) || (isInfo(step) ? 'Ny informationsside' : 'Nyt spørgsmål')}</strong>
+          <small className="flow-type">{typeNames[step.type]}</small></span>
       </button>
       {!locked && <div className="move-controls">
         <button className="icon-btn" type="button" disabled={!index} aria-label={'Flyt op · ' + (step.title.da || typeNames[step.type])} onClick={() => arrange(step.id, items[index - 1].id)}><ArrowUp size={14} /></button>
@@ -289,7 +321,8 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
       </div>
       <div className="builder-save-actions">
         {!locked && <button className="button secondary" disabled={!dirty || action.busy} onClick={() => void action.run(save, 'Kladden er gemt.')}>Gem kladde</button>}
-        {!live && <button className="button primary" disabled={action.busy} onClick={publish}>{locked ? 'Vælg til forsiden' : 'Udgiv'}</button>}
+        {!live && <button className={'button ' + (locked ? 'secondary' : 'primary')} disabled={action.busy} onClick={publish}>{locked ? 'Vælg til forsiden' : 'Udgiv'}</button>}
+        {locked && <button className="button primary" onClick={onEditPublished}>Redigér som kladde</button>}
       </div>
     </div>
     {!confirm && action.feedback()}
@@ -303,16 +336,10 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
             <strong>{outcomeLabel[item]}</strong>
           </button>)}
         </div> : <>
+          {!locked && <button type="button" className="button primary builder-add-content" disabled={config.steps.length >= 100} onClick={() => setAddTo('steps')}><Plus size={17} aria-hidden />Tilføj indhold</button>}
           <button className="flow-select" aria-pressed={selected === 'welcome'} onClick={() => editStep('welcome', true)}><strong>Velkomst</strong></button>
           <div className="builder-step-group">
             <h3>Spørgsmål og information</h3>
-            {!locked && <details className="builder-add">
-              <summary><Plus size={16} aria-hidden />Tilføj trin<ChevronDown size={15} aria-hidden /></summary>
-              <div>{(['text', 'info'] as const).map(type => <button key={type} onClick={event => {
-                event.currentTarget.closest('details')?.removeAttribute('open');
-                add(type);
-              }}>{type === 'text' ? 'Spørgsmål' : 'Informationsside'}</button>)}</div>
-            </details>}
             <ol className="flow-list">{config.steps.map((step, index) => structure(step, config.steps, index))}</ol>
           </div>
           <div className="builder-step-group">
@@ -322,7 +349,7 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
             </div>
             {contactOpen && <div className="contact-structure">
               <ol className="flow-list">{config.contact.map((step, index) => structure(step, config.contact, index))}</ol>
-              {!locked && <button className="button secondary small" onClick={() => add('text', 'contact')}><Plus size={14} aria-hidden />Tilføj kontaktfelt</button>}
+              {!locked && <button className="button secondary small" disabled={config.contact.length >= 15} onClick={() => setAddTo('contact')}><Plus size={14} aria-hidden />Tilføj kontaktfelt</button>}
             </div>}
             <button className="flow-select" aria-pressed={selected === 'review'} onClick={() => editStep('review', true)}><strong>Gennemgang</strong></button>
             <button className="flow-select" aria-pressed={isReceipt} onClick={() => editStep('receipts', true)}><strong>Kvitteringer</strong></button>
@@ -335,12 +362,26 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
         <header className="builder-work-header" ref={workHeader}>
           <button className="builder-back text-link" onClick={() => setPanel('steps')}><ArrowLeft size={16} aria-hidden />Alle trin</button>
           <div className="builder-work-heading">
-            <h2>{panel === 'preview' ? 'Forhåndsvisning' : stepTitle}</h2>
-            <button className="button secondary" aria-pressed={panel === 'preview'} onClick={() => panel === 'preview' ? setPanel('edit') : showPreview()}>
-              {panel === 'preview' ? <ArrowLeft size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
-              {panel === 'preview' ? 'Tilbage til redigering' : 'Forhåndsvis'}
-            </button>
+            <h2>{current && panel !== 'preview' && <StepTypeIcon type={current.type} />}{panel === 'preview' ? 'Forhåndsvisning' : stepTitle}</h2>
+            <div className="builder-work-actions">
+              {current && !locked && panel !== 'preview' && <button type="button" className="button secondary" disabled={config[sectionName].length >= (isContact ? 15 : 100)}
+                onClick={() => setAddTo(sectionName)}><Plus size={16} aria-hidden />Tilføj næste trin</button>}
+              <button className="button secondary" aria-pressed={panel === 'preview'} onClick={() => panel === 'preview' ? setPanel('edit') : showPreview()}>
+                {panel === 'preview' ? <ArrowLeft size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+                {panel === 'preview' ? 'Tilbage til redigering' : 'Forhåndsvis'}
+              </button>
+            </div>
           </div>
+          {panel !== 'preview' && <div className="builder-edit-tools">
+            {current && <div className="builder-switch" role="group" aria-label="Redigér trin">
+              <button type="button" aria-pressed={!showLogic} onClick={() => setShowLogic(false)}>Indhold</button>
+              <button type="button" aria-pressed={showLogic} onClick={() => setShowLogic(true)}><GitBranch size={15} aria-hidden />Logik{current.conditions.length > 0 && <span className="logic-count">{current.conditions.length}</span>}</button>
+            </div>}
+            <div className="builder-switch" role="group" aria-label="Sprog for de tekster du redigerer">
+              <button type="button" aria-pressed={language === 'da'} onClick={() => setLanguage('da')}>Dansk</button>
+              <button type="button" aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>English</button>
+            </div>
+          </div>}
         </header>
 
         {panel === 'preview' ? <>
@@ -362,26 +403,36 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
               preview={{ screen: play ? 'welcome' : isContact ? 'contact' : selected === 'copy' ? 'welcome' : selected, compact: phone,
                 navigation: play, outcome: isReceipt ? completion : undefined }} />
           </div>
-        </> : <div className="builder-form">
+        </> : current ? <div className="question-workspace" key={current.id}>
+          <fieldset className="editor-fields question-canvas" disabled={locked}>
+            {showLogic ? <QuestionLogic step={current} dependencies={dependencies} onChange={update} />
+              : <QuestionContent step={current} language={language} onChange={update} />}
+          </fieldset>
+          <fieldset className="editor-fields question-settings" disabled={locked}>
+            <h3>Trinindstillinger</h3>
+            <QuestionSettings step={current} language={language} onChange={update} contact={isContact} />
+            {!!missingText?.length && <p className="question-language-note">
+              Udfyld teksten på {missingText.map(lang => lang === 'da' ? 'dansk' : 'engelsk').join(' og ')} før udgivelse.
+            </p>}
+            {!locked && <div className="builder-step-actions">
+              <button type="button" className="button secondary small" disabled={config[sectionName].length >= (isContact ? 15 : 100)} onClick={duplicate}><Copy size={14} aria-hidden />Kopiér trin</button>
+              <button type="button" className="button danger small" onClick={remove}><Trash2 size={14} aria-hidden />Slet trin</button>
+            </div>}
+          </fieldset>
+        </div> : <div className="builder-form">
           {isReceipt && <ReceiptSelect outcome={completion} change={setCompletion} />}
-          <div className="builder-switch" role="group" aria-label="Sprog for de tekster du redigerer">
-            <button aria-pressed={language === 'da'} onClick={() => setLanguage('da')}>Dansk</button>
-            <button aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>English</button>
-          </div>
           <fieldset className="editor-fields" disabled={locked}>
             {isReceipt ? <CompletionFields key={completion} language={language} value={config.completion[completion]}
               onChange={value => setConfig({ ...config, completion: { ...config.completion, [completion]: value } })} />
-              : current ? <div className="editor-fields" key={current.id}>
-                <StepFields step={current} dependencies={dependencies} language={language} onChange={update} />
-                {!locked && <div className="builder-step-actions">
-                  <button className="button secondary small" onClick={duplicate}><Copy size={14} aria-hidden />Kopiér trin</button>
-                  <button className="button danger small" onClick={remove}><Trash2 size={14} aria-hidden />Slet trin</button>
-                </div>}
-              </div> : <CopyFields key={selected} config={config} page={selected} language={language} onChange={copy => setConfig({ ...config, copy })} />}
+              : <CopyFields key={selected} config={config} page={selected} language={language} onChange={copy => setConfig({ ...config, copy })} />}
           </fieldset>
         </div>}
       </section>
     </div>
+
+    {addTo && <ContentPicker contact={addTo === 'contact'} select={add} close={() => setAddTo(undefined)}
+      position={addAfter ? 'Indsættes efter “' + (say(addAfter.title, language) || typeNames[addAfter.type]) + '”.'
+        : addTo === 'contact' ? 'Indsættes først under Kontaktoplysninger.' : 'Indsættes lige efter velkomsten.'} />}
 
     {confirm && <Dialog title={locked ? 'Vælg formular til forsiden' : 'Udgiv formular'} close={() => setConfirm(false)}>
       <div className="builder-publish">

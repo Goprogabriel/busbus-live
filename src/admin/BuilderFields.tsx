@@ -24,15 +24,16 @@ const copyLabels: Record<CopyKey, string> = {
   limitedError: 'Fejl ved for mange forsøg', pending: 'Indsender', language: 'Sprogvælger', loading: 'Indlæser',
   loadError: 'Fejl ved indlæsning', retry: 'Prøv igen', humanCheck: 'Sikkerhedskontrol', optional: 'Valgfrit felt',
 };
-const usualTypes: FieldType[] = ['text', 'long', 'yesno', 'single', 'multiple', 'birthdate', 'info'];
 
-function CopyInput({ title, language, value, change, multiline = false }: {
+
+function CopyInput({ title, language, value, change, multiline = false, className = '', placeholder, hideLabel, heading }: {
   title: string; language: Language; value: Copy; change: (value: Copy) => void; multiline?: boolean;
+  className?: string; placeholder?: string; hideLabel?: boolean; heading?: boolean;
 }) {
-  return <label className="builder-text-input">{title}
-    {multiline
-      ? <textarea lang={language} rows={3} maxLength={4000} value={value[language]} onChange={event => change({ ...value, [language]: event.target.value })} />
-      : <input lang={language} maxLength={300} value={value[language]} onChange={event => change({ ...value, [language]: event.target.value })} />}
+  return <label className={'builder-text-input ' + className}><span className={hideLabel ? 'sr-only' : undefined}>{title}</span>
+    {multiline || heading
+      ? <textarea lang={language} placeholder={placeholder} rows={heading ? 2 : 3} maxLength={heading ? 300 : 4000} value={value[language]} onChange={event => change({ ...value, [language]: event.target.value })} />
+      : <input lang={language} placeholder={placeholder} maxLength={300} value={value[language]} onChange={event => change({ ...value, [language]: event.target.value })} />}
   </label>;
 }
 
@@ -98,36 +99,41 @@ function RuleValue({ source, value, change }: { source?: Step; value?: Value; ch
     onChange={event => change(event.target.value === '' ? undefined : event.target.type === 'number' ? event.target.valueAsNumber : event.target.value)} />;
 }
 
-export function StepFields({ step, dependencies, language, onChange }: {
-  step: Step; dependencies: Step[]; language: Language; onChange: (patch: Partial<Step>) => void;
-}) {
+type StepEditorProps = {
+  step: Step; language: Language; onChange: (patch: Partial<Step>) => void;
+};
+
+export function QuestionContent({ step, language, onChange }: StepEditorProps) {
   const information = isInfo(step);
-  const title = information ? 'Overskrift' : 'Spørgsmål';
-  const setRule = (index: number, patch: Partial<Condition>) =>
-    onChange({ conditions: step.conditions.map((rule, position) => position === index ? { ...rule, ...patch } : rule) });
+  const prompt = information ? bilingual('Skriv din overskrift', 'Write your heading') : bilingual('Skriv dit spørgsmål', 'Write your question');
   return <>
-    <CopyInput title={title} language={language} value={step.title} change={value => onChange({ title: value })} />
-    <CopyInput title={information ? 'Informationstekst' : 'Forklaring (valgfri)'} language={language} multiline
-      value={step.description} change={value => onChange({ description: value })} />
-    <label>{information ? 'Trintype' : 'Svartype'}<select value={step.type} onChange={event =>
-      onChange({ type: event.target.value as FieldType, default: undefined, min: undefined, max: undefined, increment: undefined })}>
-      <optgroup label="Mest brugte">{usualTypes.map(type => <option key={type} value={type}>{typeNames[type]}</option>)}</optgroup>
-      <optgroup label="Flere typer">{types.filter(type => !usualTypes.includes(type)).map(type => <option key={type} value={type}>{typeNames[type]}</option>)}</optgroup>
-    </select></label>
-    {!information && <label className="check-row"><input type="checkbox" checked={step.required} onChange={event =>
-      onChange({ required: event.target.checked })} />Skal besvares</label>}
-    {isChoice(step.type) && <Section title="Svarmuligheder" open>
+    <div className="question-copy">
+      <CopyInput title={information ? 'Overskrift' : 'Spørgsmål'} language={language} value={step.title} placeholder={prompt[language]}
+        change={value => onChange({ title: value })} className="question-title" heading />
+      <CopyInput title={information ? 'Informationstekst' : 'Forklaring (valgfri)'} language={language} multiline
+        value={step.description} change={value => onChange({ description: value })} />
+    </div>
+    {isChoice(step.type) && <div className="question-options"><h3>Svarmuligheder</h3>
       {step.options.map((option, index) => <div className="option-edit" key={option.id}>
-        <CopyInput title={'Svarmulighed ' + (index + 1)} language={language} value={option.label}
+        <CopyInput title={'Svarmulighed ' + (index + 1)} language={language} value={option.label} placeholder={language === 'da' ? 'Skriv en svarmulighed' : 'Enter an answer option'} hideLabel
           change={value => onChange({ options: step.options.map(item => item.id === option.id ? { ...item, label: value } : item) })} />
         <button className="icon-btn" aria-label={'Fjern svarmulighed ' + (index + 1)} onClick={() =>
           onChange({ options: step.options.filter(item => item.id !== option.id) })}><Trash2 size={16} aria-hidden /></button>
       </div>)}
-      <button className="button secondary small" onClick={() =>
+      <button className="button secondary small" disabled={step.options.length >= 30} onClick={() =>
         onChange({ options: [...step.options, { id: crypto.randomUUID(), label: bilingual() }] })}><Plus size={14} aria-hidden />Tilføj svarmulighed</button>
-    </Section>}
-    {(dependencies.length > 0 || step.conditions.length > 0) && <Section title="Vis kun ved bestemte svar" open={step.conditions.length > 0}>
-      {!step.conditions.length && <p>Trinnet vises for alle, indtil du tilføjer en regel.</p>}
+    </div>}
+  </>;
+}
+
+export function QuestionLogic({ step, dependencies, onChange }: Omit<StepEditorProps, 'language'> & { dependencies: Step[] }) {
+  const setRule = (index: number, patch: Partial<Condition>) =>
+    onChange({ conditions: step.conditions.map((rule, position) => position === index ? { ...rule, ...patch } : rule) });
+  return (
+    <section className="question-logic">
+      <h3>Vis trinnet efter bestemte svar</h3>
+      {!dependencies.length && !step.conditions.length && <p>Placér et andet spørgsmål før dette trin for at bruge dets svar i en regel.</p>}
+      {dependencies.length > 0 && !step.conditions.length && <p>Trinnet vises for alle, indtil du tilføjer en regel.</p>}
       {step.conditions.length > 1 && <label>Vis trinnet når<select value={step.mode} onChange={event => onChange({ mode: event.target.value as Step['mode'] })}>
         <option value="and">Alle regler passer</option><option value="or">Mindst én regel passer</option>
       </select></label>}
@@ -146,7 +152,23 @@ export function StepFields({ step, dependencies, language, onChange }: {
       </div>)}
       <button className="button secondary small" disabled={!dependencies.length} onClick={() =>
         onChange({ conditions: [...step.conditions, { source: dependencies[0].id, op: 'not_empty' }] })}><Plus size={14} aria-hidden />Tilføj regel</button>
-    </Section>}
+    </section>
+  );
+}
+
+export function QuestionSettings({ step, language, onChange, contact }: StepEditorProps & { contact: boolean }) {
+  const information = isInfo(step);
+  const supported = types.filter(type => type === step.type || (type !== 'age' && (!contact || (type !== 'info' && type !== 'section'))));
+  function changeType(type: FieldType) {
+    onChange({ type, default: undefined, min: undefined, max: undefined, increment: undefined,
+      options: isChoice(type) && !step.options.length ? [{ id: crypto.randomUUID(), label: bilingual() }] : step.options });
+  }
+  return <>
+    <label>Trintype<select value={step.type} onChange={event => changeType(event.target.value as FieldType)}>
+      {supported.map(type => <option key={type} value={type}>{typeNames[type]}</option>)}
+    </select></label>
+    {!information && <label className="check-row"><input type="checkbox" checked={step.required} onChange={event =>
+      onChange({ required: event.target.checked })} />Skal besvares</label>}
     <Section title="Flere indstillinger">
       {!information && <>
         <CopyInput title="Tekst inde i det tomme felt" language={language} value={step.placeholder} change={value => onChange({ placeholder: value })} />
