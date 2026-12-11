@@ -2,14 +2,15 @@ import { db } from './db';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, ChevronDown, ClipboardCheck, Copy, Eye, Flag, GitBranch, GripVertical, Languages, PenLine, Plus, Trash2, UserRound, Workflow } from 'lucide-react';
 import { FormExperience } from '../PublicForm';
-import { date, outcomeLabel, unwrap, type Season, type Site, type Version } from '../api';
+import { date, unwrap, type Season, type Site, type Version } from '../api';
 import { example } from '../example';
 import {
-  bilingual, configIssues, isChoice, isInfo, makeStep, operators, outcomes, say, withBirthDates,
+  bilingual, configIssues, isChoice, isInfo, makeStep, operators, say, withBirthDates,
   type FieldType, type FormConfig, type Language, type Outcome, type Step,
 } from '../../supabase/functions/_shared/form.ts';
 import { AnswerPaths, CompletionFields, CopyFields, LogicSummary, QuestionCanvas, QuestionLogic, QuestionSettings, operatorNames, typeNames } from './BuilderFields';
 import { FlowMap } from './BuilderFlow';
+import { ReceiptMatrix, ReceiptRule, type Availability } from './BuilderReceipts';
 import { ContentPicker, StepTypeIcon } from './BuilderPicker';
 import { LiveFormDialog, NewYearDialog } from './BuilderVersions';
 import { Dialog, Empty, Notice, useAction } from './ui';
@@ -43,6 +44,7 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
   const year = plan?.year ?? season;
   const seasonInfo = seasons.find(item => item.year === year);
   const festivalDate = seasonInfo?.starts_on ?? (plan?.startsOn || undefined);
+  const availability = seasonInfo ? { minor: seasonInfo.minor, adult: seasonInfo.adult } : undefined;
   const relevant = versions.filter(item => item.season_year === year);
   const draft = relevant.find(item => !item.published_at && !item.archived_at);
   const releases = relevant.filter(item => item.published_at).sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!));
@@ -124,7 +126,7 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
 
     <div hidden={activeView !== 'draft'}>
       <Editor key={'draft-' + year + '-' + draftEpoch + '-' + (restore?.key ?? 0)} version={draft} initialConfig={seed} year={year}
-        festivalDate={festivalDate ?? undefined} mode={mode} refresh={refresh} onDirty={setDraftChanged} onCreated={createdDraft}
+        festivalDate={festivalDate ?? undefined} mode={mode} refresh={refresh} onDirty={setDraftChanged} onCreated={createdDraft} availability={availability}
         onPublished={setReleaseId} pendingRelease={Boolean(releaseId)} />
     </div>
     {activeView === 'published' && (activeRelease ? <>
@@ -137,7 +139,7 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
         </select></label>
       </details>}
       <Editor key={activeRelease.id} version={activeRelease} initialConfig={activeRelease.config} year={year}
-        festivalDate={festivalDate ?? undefined} mode={mode} refresh={refresh}
+        festivalDate={festivalDate ?? undefined} mode={mode} refresh={refresh} availability={availability}
         isLive={activeRelease.id === live?.id} isHistorical={activeRelease.id !== latest?.id} onEditPublished={() => editPublished(activeRelease)} />
     </> : <div className="panel"><Empty title={'Ingen udgivet formular for ' + year}>
       <button type="button" className="text-link" onClick={() => setView('draft')}>Gå til kladden</button>
@@ -149,8 +151,8 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
   </div>;
 }
 
-function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onDirty, onCreated, onPublished, pendingRelease, isLive, isHistorical, onEditPublished }: {
-  version?: Version; initialConfig: FormConfig; year: number; festivalDate?: string; mode: 'builder' | 'completion';
+function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onDirty, onCreated, onPublished, pendingRelease, isLive, isHistorical, onEditPublished, availability }: {
+  version?: Version; initialConfig: FormConfig; year: number; festivalDate?: string; mode: 'builder' | 'completion'; availability?: Availability;
   refresh: () => void; onDirty?: (dirty: boolean) => void; onCreated?: () => void;
   onPublished?: (id: string) => void; pendingRelease?: boolean; isLive?: boolean; isHistorical?: boolean; onEditPublished?: () => void;
 }) {
@@ -414,12 +416,9 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
     <div className="builder-layout" data-panel={panel}>
       <nav className="builder-steps" aria-label="Trin i formularen">
         {mode === 'completion' ? <>
-          <h2>Vælg udfald</h2>
-          <div className="builder-step-group">
-            {outcomes.map(item => <button className="flow-select" aria-pressed={completion === item} key={item} onClick={() => { setCompletion(item); editStep('receipts', true); }}>
-              <strong>{outcomeLabel[item]}</strong><small className="flow-type">{say(config.completion[item].title, language)}</small>
-            </button>)}
-          </div>
+          <h2>Hvilken kvittering?</h2>
+          <ReceiptMatrix config={config} availability={availability} festivalDate={festivalDate} compact selected={completion}
+            onSelect={item => { setCompletion(item); editStep('receipts', true); }} />
         </> : <>
           {!locked && <button type="button" className="button primary builder-add-content" disabled={config.steps.length >= 100} onClick={() => setAddTo('steps')}><Plus size={17} aria-hidden />Tilføj indhold</button>}
           <button className="flow-select flow-fixed" aria-pressed={selected === 'welcome'} onClick={() => editStep('welcome', true)}>
@@ -466,13 +465,13 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
         {panel === 'flow' ? <FlowMap config={config} selected={isReceipt ? 'receipt:' + completion : selected} onSelect={id => {
           if (id.startsWith('receipt:')) { setCompletion(id.slice(8) as Outcome); editStep('receipts'); }
           else editStep(id);
-        }} /> : panel === 'preview' ? <>
+        }} editable={!locked} onMove={arrange} onChangeStep={updateStep} availability={availability} festivalDate={festivalDate} /> : panel === 'preview' ? <>
           <div className="builder-preview-controls">
             {!isReceipt && selected !== 'copy' && <div className="builder-switch" role="group" aria-label="Hvad vil du se?">
               <button aria-pressed={!play} onClick={() => setPlay(false)}>Valgt trin</button>
               <button aria-pressed={play} onClick={() => setPlay(true)}>Hele formularen</button>
             </div>}
-            {isReceipt && <ReceiptSelect outcome={completion} change={setCompletion} />}
+            {isReceipt && <ReceiptRule outcome={completion} />}
             <label>Sprog<select aria-label="Sprog i forhåndsvisning" value={previewLanguage} onChange={event => setPreviewLanguage(event.target.value as Language)}>
               <option value="da">Dansk</option><option value="en">English</option>
             </select></label>
@@ -519,7 +518,8 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
         </div> : <div className="question-workspace is-page">
           <div className="question-stage">
             <div className="builder-form">
-              {isReceipt && <ReceiptSelect outcome={completion} change={setCompletion} />}
+              {isReceipt && (mode === 'completion' ? <ReceiptRule outcome={completion} />
+                : <><ReceiptMatrix config={config} availability={availability} festivalDate={festivalDate} selected={completion} onSelect={setCompletion} /><ReceiptRule outcome={completion} /></>)}
               <fieldset className="editor-fields" disabled={locked}>
                 {isReceipt ? <CompletionFields key={completion} language={language} value={config.completion[completion]}
                   onChange={value => setConfig({ ...config, completion: { ...config.completion, [completion]: value } })} />
@@ -544,10 +544,3 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
   </div>;
 }
 
-function ReceiptSelect({ outcome, change }: { outcome: Outcome; change: (outcome: Outcome) => void }) {
-  return <label className="builder-receipt">Kvittering efter indsendelse
-    <select value={outcome} onChange={event => change(event.target.value as Outcome)}>
-      {outcomes.map(id => <option key={id} value={id}>{outcomeLabel[id]}</option>)}
-    </select>
-  </label>;
-}
