@@ -5,7 +5,6 @@ import './style.css';
 import './public-form.css';
 
 const Admin = lazy(() => import('./admin/Admin'));
-const Demo = lazy(() => import('./Demo'));
 
 function App() {
   const [route, setRoute] = useState(location.hash);
@@ -15,7 +14,7 @@ function App() {
     return () => window.removeEventListener('hashchange', listen);
   }, []);
   return <Suspense fallback={<main className="center-state" role="status">Indlæser…</main>}>
-    {/^#\/admin(?:[/?]|$)/.test(route) ? <Admin route={route} /> : route === '#/demo' ? <Demo /> : <PublicForm />}
+    {/^#\/admin(?:[/?]|$)/.test(route) ? <Admin route={route} /> : <PublicForm />}
   </Suspense>;
 }
 

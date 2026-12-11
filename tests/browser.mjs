@@ -101,6 +101,8 @@ try {
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const token = encode({ alg: 'HS256' }) + '.' + encode({ sub: identity.id, aud: 'authenticated', exp }) + '.test';
     let allowAdmin = false;
+    let liveVersion = null;
+    const newDraftId = 'cc6a45e8-0ddc-4c79-9a72-598be78f9999';
     let season = { year: 2027, minor: 'open', adult: 'full', starts_on: exampleFestivalDate };
     let version = {
       id: 'cc6a45e8-0ddc-4c79-9a72-598be78f2027', season_year: 2027, config: structuredClone(example),
@@ -128,12 +130,23 @@ try {
           category: 'adult', status: 'new', outcome: 'adult_open', created_at: '2026-12-11T08:30:00Z', answers: {},
         }] } });
         case 'busbuds_versions':
+          if (route.request().method() === 'POST') {
+            version = { ...version, ...route.request().postDataJSON(), id: newDraftId, revision: 1, published_at: null };
+            return route.fulfill({ ...opts, json: { id: version.id } });
+          }
           if (route.request().method() === 'PATCH') {
             version = { ...version, ...route.request().postDataJSON(), revision: version.revision + 1 };
             return route.fulfill({ ...opts, json: { revision: version.revision } });
           }
           return route.fulfill({ ...opts, json: [version] });
-        case 'busbuds_site': return route.fulfill({ ...opts, json: { live_version: null, accepting: false, retention_days: 365, session_hours: 24 } });
+        case 'busbuds_publish': {
+          const publication = route.request().postDataJSON();
+          assert.deepEqual(publication, { version_id: newDraftId, expected_revision: 1, go_live: true });
+          version = { ...version, published_at: '2026-12-11T09:30:00Z' };
+          liveVersion = version.id;
+          return route.fulfill({ ...opts, status: 204 });
+        }
+        case 'busbuds_site': return route.fulfill({ ...opts, json: { live_version: liveVersion, accepting: false, retention_days: 365, session_hours: 24 } });
         default: return route.fulfill({ ...opts, status: 404, json: { message: 'Unexpected API request ' + name } });
       }
     });
@@ -187,8 +200,18 @@ try {
     await page.getByRole('columnheader', { name: 'Alder ved festivalstart' }).waitFor();
     await page.getByRole('cell', { name: '17', exact: true }).waitFor();
     await page.getByRole('cell', { name: '18', exact: true }).waitFor();
+    await page.goto(origin + '#/admin/builder');
+    await page.getByRole('button', { name: 'Kopiér til kladde' }).click();
+    const draftDialog = page.getByRole('dialog', { name: 'Opret en kladde' });
+    await draftDialog.getByRole('button', { name: 'Opret kladde' }).click();
+    await page.getByText('Kladden er oprettet.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Udgiv på forsiden', exact: true }).click();
+    const publishDialog = page.getByRole('dialog', { name: 'Vis denne version på forsiden' });
+    await publishDialog.getByRole('button', { name: 'Vælg til forsiden' }).click();
+    await page.getByText('På forsiden', { exact: true }).waitFor();
+    assert.equal(liveVersion, newDraftId);
     await page.close();
-    process.stdout.write('PASS admin authentication and form builder on ' + tag + '\n');
+    process.stdout.write('PASS admin authentication, form creation and publication on ' + tag + '\n');
   }
 } finally {
   await browser.close();

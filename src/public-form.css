@@ -6,7 +6,7 @@
   font-display: swap;
 }
 
-.apply-shell, .demo-banner {
+.apply-shell {
   --form-ink: #211f1d;
   --form-muted: #595652;
   --form-rule: #e3dfdb;
@@ -35,7 +35,7 @@
   padding-inline: var(--form-gutter);
 }
 
-.apply-shell :focus-visible, .demo-banner :focus-visible {
+.apply-shell :focus-visible {
   outline: 3px solid var(--form-accent-dark);
   outline-offset: 3px;
 }
@@ -201,8 +201,7 @@
 .form-progress progress::-webkit-progress-value { background: var(--form-accent-dark); }
 .form-progress progress::-moz-progress-bar { background: var(--form-accent-dark); }
 
-.apply-shell input:is([type="checkbox"], [type="radio"], [type="range"]),
-.demo-banner input[type="checkbox"] { accent-color: var(--form-accent-dark); }
+.apply-shell input:is([type="checkbox"], [type="radio"], [type="range"]) { accent-color: var(--form-accent-dark); }
 
 .field { display: grid; min-width: 0; gap: 6px; }
 
@@ -338,27 +337,6 @@
 .receipt span { font-size: .9rem; }
 .receipt strong { font-family: ui-monospace, monospace; color: var(--form-ink); }
 
-.demo-banner { background: var(--form-wash); border-bottom: 1px solid var(--form-rule); }
-
-.demo-banner-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 16px;
-  padding-block: 7px;
-  font-size: .9rem;
-}
-
-.demo-banner-inner > span { color: var(--form-muted); }
-
-.demo-banner-inner label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  margin-inline-start: auto;
-}
-
 .apply-preview {
   --form-gutter: 14px;
   min-height: 410px;
@@ -383,11 +361,9 @@
 }
 
 @media (max-width: 480px) {
-  .apply-shell:not(.apply-preview), .demo-banner { --form-gutter: 20px; }
+  .apply-shell:not(.apply-preview) { --form-gutter: 20px; }
   .apply-header-inner { min-height: 60px; }
   .apply-body:not(.hero-layout) { padding-block: 30px 52px; }
   .form-progress { margin-bottom: 26px; }
   .hero-layout .apply-description { font-size: 1.125rem; }
-  .demo-banner-inner { gap: 1px 9px; }
-  .demo-banner-inner label { margin-inline-start: 0; }
 }

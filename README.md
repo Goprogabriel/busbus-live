@@ -4,11 +4,10 @@ A bilingual application and waiting-list platform for the Busbuds volunteer team
 
 - [Public application](https://goprogabriel.github.io/busbus-live/)
 - [Administration](https://goprogabriel.github.io/busbus-live/#/admin)
-- [Fictional walkthrough](https://goprogabriel.github.io/busbus-live/#/demo) runs entirely in the browser.
 
 ## Local development
 
-Use Node.js 24 and the Supabase CLI. A local Supabase stack uses Docker. For frontend-only work, use the fictional walkthrough at `http://localhost:5173/#/demo`.
+Use Node.js 24 and the Supabase CLI. A local Supabase stack uses Docker.
 
 ```sh
 npm ci
@@ -58,7 +57,9 @@ supabase functions deploy apply --no-verify-jwt --use-api
 
 For a fresh deployment, create the initial sample with `node supabase/create-seed.ts --initial` and run the resulting SQL in the project SQL editor. It selects a bilingual 2027 version and leaves new submissions closed. Production should use the initial form or an administrator-authored edition, without loading the local development seed.
 
-In Supabase Authentication, disable **Allow new users to sign up**. Set **Site URL** to the public site. To grant access, create the user's account in **Authentication → Users**, confirm their e-mail, then run this statement in the SQL editor with their actual address. Each administrator signs in with their own password at `#/admin`.
+### First administrator
+
+In Supabase Authentication, disable **Allow new users to sign up** and set **Site URL** to the public site. In the Busbuds project, open [Authentication → Users](https://supabase.com/dashboard/project/ueiayippphyvkmshpyxi/auth/users), choose **Add user → Create new user**, and create your account with an email and password. Confirm the email when creating the account. Then open the [SQL Editor](https://supabase.com/dashboard/project/ueiayippphyvkmshpyxi/sql/new) and run this statement with the same email address.
 
 ```sql
 insert into public.admin_users (user_id)
@@ -67,7 +68,9 @@ where lower(email) = lower('administrator@example.invalid')
 on conflict do nothing;
 ```
 
-The app does not expose a registration or membership editor. Removing a membership immediately removes application and administration access at the database.
+Sign in to [Busbuds Admin](https://goprogabriel.github.io/busbus-live/#/admin) with that email and password. In **Formularbygger**, create a draft, edit it and choose **Udgiv på forsiden**. Open intake separately under **Ventelister → Åbn for ansøgninger** when the published form is ready.
+
+Removing a membership immediately removes application and administration access at the database.
 
 ### Application intake and protection
 
