@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import { example, exampleFestivalDate } from '../src/example.ts';
 
 const directory = resolve('dist');
-const mime = { '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.html': 'text/html' };
+const mime = { '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.html': 'text/html', '.woff2': 'font/woff2' };
 const root = '/busbus-live/';
 const server = createServer(async (req, res) => {
   const request = new URL(req.url, 'http://localhost');
@@ -35,6 +35,12 @@ async function screenshot(page, name) {
   if (folder) await page.screenshot({ path: join(folder, name + '.png'), fullPage: true, animations: 'disabled' });
 }
 const viewport = [{ width: 1440, height: 900, tag: 'desktop' }, { width: 390, height: 844, tag: 'mobile' }];
+
+async function openAdminPage(page, name, mobile) {
+  if (mobile) await page.getByRole('button', { name: 'Åbn navigation' }).click();
+  await page.getByRole('navigation', { name: 'Administration' }).getByRole('link', { name, exact: true }).click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+}
 
 try {
   for (const { width, height, tag } of viewport) {
@@ -96,18 +102,33 @@ try {
   for (const { width, height, tag } of viewport) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
     const api = 'https://ueiayippphyvkmshpyxi.supabase.co';
+    const faults = [];
+    page.on('pageerror', error => faults.push(error.message));
     const identity = { id: '18a0f1f8-3520-4670-8ff3-5fc146c28302', email: 'admin@example.invalid', aud: 'authenticated' };
     const encode = (item) => Buffer.from(JSON.stringify(item)).toString('base64url');
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const token = encode({ alg: 'HS256' }) + '.' + encode({ sub: identity.id, aud: 'authenticated', exp }) + '.test';
     let allowAdmin = false;
     let liveVersion = null;
+    let accepting = false;
     const newDraftId = 'cc6a45e8-0ddc-4c79-9a72-598be78f9999';
     let season = { year: 2027, minor: 'open', adult: 'full', starts_on: exampleFestivalDate };
     let version = {
       id: 'cc6a45e8-0ddc-4c79-9a72-598be78f2027', season_year: 2027, config: structuredClone(example),
       revision: 1, published_at: null, created_at: '2026-12-11T08:30:00Z', updated_at: '2026-12-11T08:30:00Z',
     };
+    const group = {
+      id: '20000000-0000-0000-0000-000000000002', season_year: 2027, name: 'Orange Hold', notes: '',
+      count: 2, minors: 1, experienced: 1, unknown_experience: 0, fastest_minutes: 24, within_hour: 1,
+    };
+    const application = {
+      id: '20000000-0000-0000-0000-000000000001', reference: 'BB-2027-101', full_name: 'Eksempel Ansøger',
+      email: 'fictional@example.invalid', phone: null, age: 18, age_today: 17, age_at_festival: 18, birth_date: '2009-06-26',
+      language: 'da', season_year: 2027, version_id: version.id, original_group_name: group.name, group_id: group.id,
+      category: 'adult', status: 'new', outcome: 'adult_open', created_at: '2026-12-11T08:30:00Z', answers: { age: '2009-06-26' },
+    };
+    const notes = [];
+    let searchRequest;
     await page.route(api + '/**', async route => {
       const url = new URL(route.request().url());
       const name = url.pathname.split('/').at(-1);
@@ -123,12 +144,30 @@ try {
             return route.fulfill({ ...opts, json: { year: season.year } });
           }
           return route.fulfill({ ...opts, json: [season] });
-        case 'busbuds_group_report': return route.fulfill({ ...opts, json: [] });
-        case 'busbuds_search': return route.fulfill({ ...opts, json: { total: 1, rows: [{
-          id: '20000000-0000-0000-0000-000000000001', full_name: 'Eksempel Ansøger',
-          email: 'fictional@example.invalid', age_today: 17, age_at_festival: 18,
-          category: 'adult', status: 'new', outcome: 'adult_open', created_at: '2026-12-11T08:30:00Z', answers: {},
-        }] } });
+        case 'busbuds_group_report': return route.fulfill({ ...opts, json: [group] });
+        case 'busbuds_dashboard': return route.fulfill({ ...opts, json: {
+          total: 26, minor: 8, adult: 18, today: 2, last_seven: 11,
+          in_group: 14, individual: 12, unique_groups: 5, experienced: 17, inexperienced: 7, unknown_experience: 2,
+          group_pairs: 9, within_hour: 4, median_minutes: 43.5,
+          daily: [0, 0, 1, 0, 4, 0, 2, 0, 1, 3, 0, 5, 0, 2].map((count, index) => ({ day: '2026-12-' + String(index + 1).padStart(2, '0'), count })),
+          recent: [application, { ...application, id: group.id, full_name: 'Eksempel Frivillig', age: 17, status: 'waitlisted' }],
+        } });
+        case 'busbuds_search':
+          searchRequest = route.request().postDataJSON();
+          return route.fulfill({ ...opts, json: { total: 1, rows: [application] } });
+        case 'busbuds_application_ages':
+          return route.fulfill({ ...opts, json: { ...application, festival_starts_on: season.starts_on } });
+        case 'busbuds_applications':
+          Object.assign(application, route.request().postDataJSON());
+          return route.fulfill({ ...opts, status: 204 });
+        case 'busbuds_notes':
+          if (route.request().method() === 'POST') {
+            notes.push({ id: 1, body: route.request().postDataJSON().body, created_at: application.created_at });
+            return route.fulfill({ ...opts, status: 201 });
+          }
+          return route.fulfill({ ...opts, json: notes });
+        case 'busbuds_status_history':
+          return route.fulfill({ ...opts, json: [{ id: 1, old_status: null, new_status: application.status, created_at: application.created_at }] });
         case 'busbuds_versions':
           if (route.request().method() === 'POST') {
             version = { ...version, ...route.request().postDataJSON(), id: newDraftId, revision: 1, published_at: null };
@@ -138,7 +177,7 @@ try {
             version = { ...version, ...route.request().postDataJSON(), revision: version.revision + 1 };
             return route.fulfill({ ...opts, json: { revision: version.revision } });
           }
-          return route.fulfill({ ...opts, json: [version] });
+          return route.fulfill({ ...opts, json: url.searchParams.has('id') ? version : [version] });
         case 'busbuds_publish': {
           const publication = route.request().postDataJSON();
           assert.deepEqual(publication, { version_id: newDraftId, expected_revision: 1, go_live: true });
@@ -146,11 +185,18 @@ try {
           liveVersion = version.id;
           return route.fulfill({ ...opts, status: 204 });
         }
-        case 'busbuds_site': return route.fulfill({ ...opts, json: { live_version: liveVersion, accepting: false, retention_days: 365, session_hours: 24 } });
+        case 'busbuds_site':
+          if (route.request().method() === 'PATCH') {
+            accepting = route.request().postDataJSON().accepting;
+            return route.fulfill({ ...opts, status: 204 });
+          }
+          return route.fulfill({ ...opts, json: { live_version: liveVersion, accepting, retention_days: 365, session_hours: 24 } });
         default: return route.fulfill({ ...opts, status: 404, json: { message: 'Unexpected API request ' + name } });
       }
     });
     await page.goto(origin + '#/admin/builder');
+    await page.getByRole('heading', { name: 'Log ind i Busbuds' }).waitFor();
+    await screenshot(page, tag + '-login');
     await page.getByLabel('E-mail').fill(identity.email);
     await page.getByLabel('Adgangskode').fill('fixture-password');
     await page.getByRole('button', { name: 'Log ind', exact: true }).click();
@@ -208,19 +254,75 @@ try {
     await page.getByText('Alle ændringer er gemt', { exact: true }).waitFor();
     assert.equal(version.config.copy.welcomeTitle.en, 'Join the crew in 2027');
     assert.equal(version.config.completion.adult_full.title.da, 'Du er på ventelisten');
-    await page.goto(origin + '#/admin/settings');
+    if (tag === 'mobile') {
+      const menu = page.getByRole('button', { name: 'Åbn navigation' });
+      await menu.click();
+      await page.getByRole('dialog', { name: 'Busbuds' }).waitFor();
+      await screenshot(page, tag + '-navigation');
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog', { name: 'Busbuds' }).waitFor({ state: 'hidden' });
+    } else {
+      await page.getByRole('button', { name: 'Skjul sidepanel' }).click();
+      await page.getByRole('navigation').getByRole('link', { name: 'Overblik' }).waitFor();
+      await page.getByRole('button', { name: 'Udvid sidepanel' }).click();
+    }
+    await openAdminPage(page, 'Overblik', tag === 'mobile');
+    await page.getByRole('heading', { name: 'Gruppernes svartempo' }).waitFor();
+    await page.getByRole('link', { name: /Eksempel Ansøger/ }).waitFor();
+    await screenshot(page, tag + '-overview');
+    await openAdminPage(page, 'Indstillinger', tag === 'mobile');
     const festivalStart = page.getByLabel('Festivalens første dag');
     assert.equal(await festivalStart.inputValue(), exampleFestivalDate);
+    await screenshot(page, tag + '-settings');
     await festivalStart.fill('2027-06-27');
     await page.getByRole('button', { name: 'Gem festivaldato' }).click();
     await page.getByText('Festivaldatoen er gemt.').waitFor();
     assert.equal(season.starts_on, '2027-06-27');
-    await page.goto(origin + '#/admin/applications');
-    await page.getByRole('columnheader', { name: 'Alder i dag' }).waitFor();
-    await page.getByRole('columnheader', { name: 'Alder ved festivalstart' }).waitFor();
-    await page.getByRole('cell', { name: '17', exact: true }).waitFor();
-    await page.getByRole('cell', { name: '18', exact: true }).waitFor();
-    await page.goto(origin + '#/admin/builder');
+    await openAdminPage(page, 'Grupper', tag === 'mobile');
+    const groupLink = page.getByRole('button', { name: group.name });
+    await groupLink.waitFor();
+    await screenshot(page, tag + '-groups');
+    await page.getByRole('searchbox', { name: 'Søg grupper' }).fill('andre');
+    await page.getByText('Ingen grupper fundet').waitFor();
+    await page.getByRole('searchbox', { name: 'Søg grupper' }).fill('orange');
+    await groupLink.click();
+    const groupDialog = page.getByRole('dialog', { name: group.name });
+    await groupDialog.getByText('Flet med en anden gruppe').click();
+    await groupDialog.getByLabel('Flyt ansøgerne til').waitFor();
+    await groupDialog.getByRole('link', { name: 'Se ansøgninger (2)' }).click();
+    const table = page.getByRole('table', { name: 'Ansøgninger' });
+    if (tag === 'desktop') {
+      await table.getByRole('columnheader', { name: 'Alder i dag' }).waitFor();
+      await table.getByRole('columnheader', { name: 'Alder ved festivalstart' }).waitFor();
+    }
+    await table.getByRole('cell', { name: /^(Alder i dag )?17$/ }).waitFor();
+    await table.getByRole('cell', { name: /^(Alder ved festivalstart )?18$/ }).waitFor();
+    assert.equal(searchRequest.filters.group, group.id);
+    await page.getByRole('button', { name: 'Nulstil', exact: true }).click();
+    await screenshot(page, tag + '-applications');
+    await page.getByRole('button', { name: 'Filtre' }).click();
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/busbuds_search')),
+      page.locator('.filter-grid').getByLabel('Alder ved festivalstart').selectOption('true'),
+    ]);
+    assert.equal(searchRequest.filters.adultAtFestival, 'true');
+    await page.getByRole('button', { name: 'Nulstil', exact: true }).click();
+    await page.getByRole('button', { name: 'Kolonner' }).click();
+    await page.getByRole('checkbox', { name: 'Telefon', exact: true }).check();
+    await table.getByText('Telefon', { exact: true }).filter({ visible: true }).waitFor();
+    await table.getByRole('link', { name: application.full_name, exact: true }).click();
+    await page.getByRole('heading', { name: 'Indsendte svar' }).waitFor();
+    await screenshot(page, tag + '-applicant');
+    await page.getByLabel('Ansøgningsstatus').selectOption('review');
+    await page.getByText('Status er opdateret.').waitFor();
+    assert.equal(application.status, 'review');
+    await page.getByRole('button', { name: 'Noter' }).click();
+    await page.getByLabel('Ny note').fill('Kontaktet om vagter');
+    await page.getByRole('button', { name: 'Gem note' }).click();
+    await page.getByText('Kontaktet om vagter', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Historik' }).click();
+    await page.getByRole('heading', { name: 'Statushistorik' }).waitFor();
+    await openAdminPage(page, 'Formularbygger', tag === 'mobile');
     await page.getByRole('button', { name: 'Ny kladde', exact: true }).click();
     const draftDialog = page.getByRole('dialog', { name: 'Opret en kladde' });
     await draftDialog.getByRole('button', { name: 'Opret kladde' }).click();
@@ -230,8 +332,22 @@ try {
     await publishDialog.getByRole('button', { name: 'Udgiv på forsiden' }).click();
     await page.getByText('På forsiden', { exact: true }).waitFor();
     assert.equal(liveVersion, newDraftId);
+    await openAdminPage(page, 'Ventelister', tag === 'mobile');
+    await page.getByRole('heading', { name: 'Forsiden er lukket for ansøgninger' }).waitFor();
+    await screenshot(page, tag + '-waiting');
+    await page.getByRole('button', { name: 'Markér fuld' }).click();
+    await page.getByText('Ventelisten er opdateret.').waitFor();
+    assert.equal(season.minor, 'full');
+    await page.getByRole('button', { name: 'Åbn for ansøgninger' }).click();
+    await page.getByRole('button', { name: 'Bekræft åbning' }).click();
+    await page.getByRole('heading', { name: 'Forsiden modtager ansøgninger' }).waitFor();
+    assert.equal(accepting, true);
+    await openAdminPage(page, 'Kvitteringer', tag === 'mobile');
+    await page.getByRole('heading', { name: /^Kvitteringer/, level: 1 }).waitFor();
+    await page.getByLabel('Kvittering efter indsendelse').waitFor();
+    assert.deepEqual(faults, []);
     await page.close();
-    process.stdout.write('PASS admin authentication, form creation and publication on ' + tag + '\n');
+    process.stdout.write('PASS admin navigation, applications, groups, waitlists, settings and publication on ' + tag + '\n');
   }
 } finally {
   await browser.close();

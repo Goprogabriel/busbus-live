@@ -9,6 +9,7 @@
 }
 
 .builder-page-heading { margin-bottom: 20px; }
+.builder-page-heading p { margin-top: 5px; color: var(--muted); }
 
 .builder-page-heading h1 {
   display: flex;

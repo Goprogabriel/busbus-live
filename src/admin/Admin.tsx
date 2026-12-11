@@ -1,6 +1,6 @@
 import { db } from './db';
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowDownToLine, ArrowUpRight, ChevronRight, ClipboardList, GitBranch, Inbox, LayoutGrid, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings2, Users } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpRight, CalendarDays, ChevronRight, ClipboardList, GitBranch, Inbox, LayoutGrid, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings2, Users } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { Brand } from '../PublicForm';
 import { date, unwrap, type Season, type Site, type Version } from '../api';
@@ -9,16 +9,19 @@ import Applications, { ApplicationDetail } from './Applications';
 import Groups from './Groups';
 import { Builder } from './Builder';
 import { Dialog, Empty, Notice, useAction, useQuery } from './ui';
+import './admin.css';
 
-const tabs = [
-  { id: 'overview', name: 'Overblik', icon: LayoutGrid },
-  { id: 'applications', name: 'Ansøgninger', icon: Inbox },
-  { id: 'waiting', name: 'Ventelister', icon: ClipboardList },
-  { id: 'groups', name: 'Grupper', icon: Users },
-  { id: 'builder', name: 'Formularbygger', icon: GitBranch },
-  { id: 'completion', name: 'Kvitteringer', icon: ArrowDownToLine },
-  { id: 'settings', name: 'Indstillinger', icon: Settings2 },
+const navigation = [
+  { label: '', items: [{ id: 'overview', name: 'Overblik', icon: LayoutGrid }] },
+  { label: 'Deltagere', items: [{ id: 'applications', name: 'Ansøgninger', icon: Inbox }, { id: 'groups', name: 'Grupper', icon: Users }] },
+  { label: 'Formular', items: [
+    { id: 'builder', name: 'Formularbygger', icon: GitBranch },
+    { id: 'completion', name: 'Kvitteringer', icon: ArrowDownToLine },
+    { id: 'waiting', name: 'Ventelister', icon: ClipboardList },
+  ] },
+  { label: '', items: [{ id: 'settings', name: 'Indstillinger', icon: Settings2 }] },
 ] as const;
+const tabs = navigation.flatMap(section => [...section.items]);
 const fallbackSite: Site = { live_version: null, accepting: false, retention_days: 365, session_hours: 24 };
 const fallbackSeason = { year: 2027, starts_on: null, minor: 'open', adult: 'open' } as const;
 
@@ -62,7 +65,7 @@ function Login() {
       if (result.error) throw new Error('Kunne ikke logge ind. Tjek e-mail og adgangskode.');
     });
   }
-  return <main className="auth-page"><section className="auth-panel"><Brand /><h1>Administration</h1><p>Log ind for at administrere Busbuds’ ansøgninger.</p>
+  return <main className="auth-page"><section className="auth-panel"><Brand /><h1>Log ind i Busbuds</h1><p>Administrér ansøgninger til Roskilde Festival.</p>
     <form className="admin-form" onSubmit={authenticate}>
       <label>E-mail<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label>
       <label>Adgangskode<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
@@ -70,6 +73,24 @@ function Login() {
     </form>
     <a className="text-link" href="./">Til ansøgningen <ArrowUpRight size={15} /></a>
   </section></main>;
+}
+
+function AdminNavigation({ page, email, close }: { page: string; email: string; close?: () => void }) {
+  return <>
+    <nav className="admin-nav" aria-label="Administration">{navigation.map(section => <div className="nav-section" key={section.items[0].id}>
+      {section.label && <p>{section.label}</p>}
+      {section.items.map(tab => <a key={tab.id} href={'#/admin/' + tab.id} aria-current={tab.id === page ? 'page' : undefined} aria-label={tab.name} title={tab.name} onClick={close}>
+        <tab.icon size={18} aria-hidden /><span>{tab.name}</span></a>)}
+    </div>)}</nav>
+    <div className="sidebar-footer">
+      <a href="./" target="_blank" rel="noreferrer" aria-label="Offentlig formular" title="Offentlig formular"><ArrowUpRight size={18} aria-hidden /><span>Offentlig formular</span></a>
+      <div className="sidebar-account">
+        <div className="avatar" aria-hidden>{email.slice(0, 2).toUpperCase() || 'BB'}</div>
+        <small title={email}>{email}</small>
+        <button type="button" className="icon-btn" onClick={() => void db.auth.signOut()} aria-label="Log ud" title="Log ud"><LogOut size={17} aria-hidden /></button>
+      </div>
+    </div>
+  </>;
 }
 
 function Workspace({ route, email }: { route: string; email: string }) {
@@ -102,38 +123,49 @@ function Workspace({ route, email }: { route: string; email: string }) {
     window.addEventListener('busbuds-season', receive);
     return () => window.removeEventListener('busbuds-season', receive);
   }, []);
-  useEffect(() => { setDrawer(false); }, [route]);
+  useEffect(() => {
+    setDrawer(false);
+    window.scrollTo(0, 0);
+  }, [route]);
+  useEffect(() => {
+    if (!drawer) return;
+    const desktop = window.matchMedia('(min-width: 951px)');
+    const closeOnDesktop = (event: MediaQueryListEvent) => { if (event.matches) setDrawer(false); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, [drawer]);
 
-  return <div className={'admin-shell' + (collapsed ? ' is-collapsed' : '') + (drawer ? ' drawer-open' : '')}>
-    {drawer && <button className="drawer-shade" onClick={() => setDrawer(false)} aria-label="Luk navigation" />}
+  return <div className={'admin-shell' + (collapsed ? ' is-collapsed' : '')}>
     <aside className="sidebar">
-      <div className="sidebar-title"><Brand /><button className="icon-btn sidebar-toggle" aria-label={collapsed ? 'Udvid sidepanel' : 'Skjul sidepanel'} onClick={() => setCollapsed(!collapsed)}>
+      <div className="sidebar-title"><a href="#/admin" aria-label="Busbuds overblik"><Brand /></a><button type="button" className="icon-btn sidebar-toggle" aria-label={collapsed ? 'Udvid sidepanel' : 'Skjul sidepanel'} title={collapsed ? 'Udvid sidepanel' : 'Skjul sidepanel'} onClick={() => setCollapsed(!collapsed)}>
         {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
       </button></div>
-      <nav aria-label="Administration">{tabs.map(tab => <a key={tab.id} href={'#/admin/' + tab.id} aria-current={tab.id === page.id ? 'page' : undefined} title={tab.name}>
-        <tab.icon size={19} aria-hidden /><span>{tab.name}</span></a>)}</nav>
-      <div className="sidebar-footer"><a href="./" target="_blank" rel="noreferrer" title="Offentlig formular"><ArrowUpRight size={19} /><span>Offentlig formular</span></a>
-        <button onClick={() => void db.auth.signOut()} title="Log ud"><LogOut size={18} /><span>Log ud</span></button></div>
+      <AdminNavigation page={page.id} email={email} />
     </aside>
+    {drawer && <Dialog title="Busbuds" className="admin-drawer" close={() => setDrawer(false)}>
+      <AdminNavigation page={page.id} email={email} close={() => setDrawer(false)} />
+    </Dialog>}
     <div className="admin-main">
       <header className="topbar">
-        <div className="breadcrumbs">
-          <button className="icon-btn mobile-menu" type="button" aria-label="Åbn navigation" onClick={() => setDrawer(true)}><Menu size={21} /></button>
-          <span>Busbuds Admin</span><ChevronRight size={14} aria-hidden /><strong>{page.name}</strong>
+        <div className="topbar-title">
+          <button className="icon-btn mobile-menu" type="button" aria-label="Åbn navigation" aria-haspopup="dialog" onClick={() => setDrawer(true)}><Menu size={22} /></button>
+          <a href="#/admin" className="topbar-home">Administration</a>
+          <ChevronRight className="topbar-crumb" size={14} aria-hidden />
+          <span className="topbar-crumb">{page.name}</span>
         </div>
         <div className="topbar-right">
-          <label><span>Festivalår</span><select aria-label="Festivalår" value={season.year} onChange={event => {
+          {data && <a className="topbar-status" href="#/admin/waiting"><span className={'status-dot' + (site.accepting ? ' is-open' : '')} />{site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger'}</a>}
+          <label><CalendarDays size={16} aria-hidden /><span>Festivalår</span><select aria-label="Festivalår" value={season.year} onChange={event => {
             setYear(Number(event.target.value)); localStorage.setItem('busbuds-admin-year', event.target.value);
             if (page.id === 'applications' && (id || query.has('group'))) location.hash = '#/admin/applications';
           }}>{years.map(year => <option key={year} value={year}>{year}</option>)}</select></label>
-          <div className="avatar" title={email} aria-label={email}>{email.slice(0, 2).toUpperCase() || 'BB'}</div>
         </div>
       </header>
       <main className="workspace">
         {error ? <Notice error>{error}</Notice> : loading && !data ? <Empty title="Henter administrationen…" /> : (() => {
           switch (page.id) {
-            case 'overview': return <Overview key={season.year} season={season} site={site} version={liveYear} refresh={refresh} counter={revision} />;
-            case 'waiting': return <><div className="page-heading"><div><h1>Ventelister</h1><p>Administrér de to alderskategorier for {season.year}.</p></div></div><WaitingLists season={season} site={site} refresh={refresh} /></>;
+            case 'overview': return <Overview key={season.year} season={season} site={site} liveYear={liveYear} counter={revision} />;
+            case 'waiting': return <WaitingLists key={season.year} season={season} site={site} liveYear={liveYear} refresh={refresh} />;
             case 'applications': {
               const group = query.get('group') ?? '';
               return id && validId.test(id) ? <ApplicationDetail key={id} id={id} revision={revision} refresh={refresh} /> :
@@ -141,7 +173,7 @@ function Workspace({ route, email }: { route: string; email: string }) {
             }
             case 'groups': return <Groups key={season.year} year={season.year} revision={revision} refresh={refresh} />;
             case 'builder': case 'completion': return <Builder key={page.id} versions={versions} site={site} season={season.year} festivalDate={season.starts_on ?? undefined} mode={page.id} refresh={refresh} />;
-            case 'settings': return <SiteSettings key={site.session_hours + ':' + site.retention_days} site={site} versions={versions} season={season} refresh={refresh} />;
+            case 'settings': return <SiteSettings site={site} versions={versions} season={season} refresh={refresh} />;
           }
         })()}
       </main>
@@ -158,24 +190,28 @@ function SiteSettings({ site, versions, season, refresh }: { site: Site; version
   return <>
     <div className="page-heading"><div><h1>Indstillinger</h1><p>Styr festivaldato, modtagelse og opbevaring af ansøgninger.</p></div></div>
     {!confirm && action.feedback()}
-    <div className="detail-grid">
+    <div className="detail-grid settings-grid">
       <FestivalDateSetting key={season.year} season={season} refresh={refresh} />
       <section className="panel detail-panel"><h2>Offentlig formular</h2>
-        <dl><dt>Liveversion</dt><dd>{live ? live.season_year + ' · ' + (live.published_at ? date(live.published_at) : '') : 'Ingen version valgt'}</dd>
-          <dt>Modtagelse</dt><dd>{site.accepting ? 'Åben' : 'Lukket'}</dd></dl>
-        <a className="text-link" href="#/admin/builder">Administrér versioner <ArrowUpRight size={15} /></a>
-        <a className="text-link" href="#/admin/waiting">Åbning og ventelister <ArrowUpRight size={15} /></a>
+        <dl className="contact-details"><div><dt>Liveversion</dt><dd>{live ? live.season_year + (live.published_at ? ' · ' + date(live.published_at) : '') : 'Ingen version valgt'}</dd></div>
+          <div><dt>Modtagelse</dt><dd>{site.accepting ? 'Åben' : 'Lukket'}</dd></div></dl>
+        <div className="settings-links"><a className="text-link" href="#/admin/builder">Administrér versioner <ArrowUpRight size={15} /></a>
+        <a className="text-link" href="#/admin/waiting">Åbning og ventelister <ArrowUpRight size={15} /></a></div>
       </section>
-      <section className="panel detail-panel"><h2>Session og opbevaring</h2>
+      <section className="panel detail-panel settings-data"><h2>Session og opbevaring</h2>
         <form className="admin-form" onSubmit={event => {
           event.preventDefault();
           void action.run(async () => unwrap(await db.from('busbuds_site').update({ session_hours: Number(hours), retention_days: Number(days) }).eq('id', true)), 'Indstillingerne er gemt.');
         }}>
-          <label>Hvor længe må en formular være åben? (timer)<input type="number" min={1} max={168} value={hours} onChange={event => setHours(event.target.value)} required /></label>
-          <label>Opbevaring af ansøgninger (dage)<input type="number" min={7} max={3650} value={days} onChange={event => setDays(event.target.value)} required /></label>
-          <button className="button primary" disabled={action.busy}>Gem indstillinger</button>
+          <div className="settings-fields"><label>Svartid pr. ansøgning (timer)<input type="number" min={1} max={168} value={hours} onChange={event => setHours(event.target.value)} required /></label>
+          <label>Opbevaring af ansøgninger (dage)<input type="number" min={7} max={3650} value={days} onChange={event => setDays(event.target.value)} required /></label></div>
+          <button className="button primary" disabled={action.busy || (Number(hours) === site.session_hours && Number(days) === site.retention_days)}>Gem indstillinger</button>
         </form>
-        <button className="button danger" onClick={() => setConfirm(true)}>Slet udløbne ansøgninger</button>
+        <details className="admin-disclosure">
+          <summary>Sletning af udløbne ansøgninger</summary>
+          <div className="admin-form"><p>Du kan slette ansøgninger, der har overskredet opbevaringsperioden.</p>
+            <button type="button" className="button danger" onClick={() => setConfirm(true)}>Slet udløbne ansøgninger</button></div>
+        </details>
       </section>
     </div>
     {confirm && <Dialog title="Slet udløbne ansøgninger" close={() => setConfirm(false)}>

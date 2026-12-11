@@ -1,13 +1,13 @@
 import { db } from './db';
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { displayValue } from '../PublicForm';
 import {
   calendarDate, categoryLabel, date, download, exportCsv, outcomeLabel, statusLabel, statuses, unwrap,
   type Application, type Group, type History, type Note, type Status, type Version,
 } from '../api';
 import { isBoolean, isChoice, isNumeric, say, type Step, type Value } from '../../supabase/functions/_shared/form.ts';
-import { Dialog, Empty, Notice, useAction, useQuery } from './ui';
+import { Dialog, Empty, Notice, StatusBadge, useAction, useQuery } from './ui';
 
 type Column = { id: string; label: string; content: (value: Application) => ReactNode; csv: (value: Application) => unknown };
 function column(id: string, label: string, csv: (value: Application) => unknown, content?: (value: Application) => ReactNode): Column {
@@ -24,9 +24,10 @@ const standardColumns = [
   column('original_group_name', 'Gruppenavn', a => a.original_group_name),
   column('experienced', 'Erfaring', a => a.experienced === null ? '—' : a.experienced ? 'Ja' : 'Nej'),
   column('created_at', 'Modtaget', a => date(a.created_at)),
-  column('status', 'Status', a => statusLabel[a.status], a => <span className={'badge' + (a.status === 'accepted' ? ' badge-good' : '')}>{statusLabel[a.status]}</span>),
+  column('status', 'Status', a => statusLabel[a.status], a => <StatusBadge status={a.status} />),
   column('outcome', 'Kvittering', a => outcomeLabel[a.outcome]),
 ];
+const defaultColumns = ['full_name', 'status', 'age_today', 'age_at_festival', 'original_group_name', 'created_at'];
 const pageSize = 30;
 const filterLabels: Record<string, string> = {
   status: 'Status', category: 'Ventelistegruppe ved tilmelding', adultToday: 'Alder i dag', adultAtFestival: 'Alder ved festivalstart', outcome: 'Kvittering', group: 'Gruppe', isGroup: 'Gruppeansøger', experience: 'Erfaring',
@@ -52,13 +53,12 @@ export default function Applications({ year, revision, versions, group, refresh 
   const [filters, setFilters] = useState<Filters>(group ? { group } : {});
   const [dynamic, setDynamic] = useState<DynamicRule[]>([]);
   const [extraFilter, setExtraFilter] = useState('');
-  const [visible, setVisible] = useState<string[]>(standardColumns.map(item => item.id));
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const [visible, setVisible] = useState(defaultColumns);
   const [sort, setSort] = useState({ id: 'created_at', asc: false });
   const [page, setPage] = useState(0);
   const [selection, select] = useState<Set<string>>(new Set());
   const [bulkStatus, setBulkStatus] = useState('');
-  const [showFilters, setShowFilters] = useState(Boolean(group));
+  const [showFilters, setShowFilters] = useState(false);
   const [showColumns, setShowColumns] = useState(false);
   const action = useAction();
   const groupList = useQuery(async () => unwrap(await db.rpc('busbuds_group_report', { selected_year: year })) as Group[], [year, revision]);
@@ -75,7 +75,8 @@ export default function Applications({ year, revision, versions, group, refresh 
     return app.answers[step.id] == null ? null : stored && historicalStep
       ? displayValue(historicalStep, app.answers[step.id], stored, app.language) : app.answers[step.id];
   }))];
-  const visibleColumns = cols.filter(item => visible.includes(item.id) && !excluded.includes(item.id));
+  const visibleColumns = visible.map(id => cols.find(item => item.id === id)).filter(item => item !== undefined);
+  const activeFilters = Object.values(filters).filter(Boolean).length + dynamic.filter(item => item.value !== '').length;
   const criteria = { ...filters, query: search, dynamic: dynamic.filter(item => item.value !== '') };
   const filterKey = JSON.stringify(criteria);
   const runSearch = async (size: number, offset: number, ids?: string[]) =>
@@ -131,14 +132,13 @@ export default function Applications({ year, revision, versions, group, refresh 
           }} /><button className="button secondary small">Søg</button>
         </form>
         <div className="inline wrap">
-          <button className="button secondary small" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={15} />Filtre</button>
-          <button className="button secondary small" aria-expanded={showColumns} onClick={() => setShowColumns(!showColumns)}><Columns3 size={15} />Kolonner</button>
+          <button className="button secondary small" aria-expanded={showFilters} onClick={() => { setShowFilters(!showFilters); setShowColumns(false); }}><SlidersHorizontal size={15} />Filtre{activeFilters > 0 && <span className="filter-count">{activeFilters}</span>}</button>
+          <button className="button secondary small" aria-expanded={showColumns} onClick={() => { setShowColumns(!showColumns); setShowFilters(false); }}><Columns3 size={15} />Kolonner</button>
         </div>
       </div>
-      {showColumns && <div className="columns-grid">{cols.map(item => <label className="check-row" key={item.id}>
+      {showColumns && <div className="columns-grid"><p>De valgte kolonner kommer også med i CSV-filen.</p>{cols.map(item => <label className="check-row" key={item.id}>
         <input type="checkbox" checked={visibleColumns.some(value => value.id === item.id)} disabled={item.id === 'full_name'} onChange={event => {
-          if (event.target.checked) { setExcluded(excluded.filter(id => id !== item.id)); setVisible([...new Set([...visible, item.id])]); }
-          else setExcluded([...excluded, item.id]);
+          setVisible(current => event.target.checked ? [...current, item.id] : current.filter(id => id !== item.id));
         }} />{item.label}</label>)}</div>}
       {showFilters && <div className="filter-grid">
         <label>Status<StatusSelect value={filters.status ?? ''} onChange={value => changeFilter('status', value)} /></label>
@@ -205,15 +205,25 @@ export default function Applications({ year, revision, versions, group, refresh 
         }}>Opdatér status</button>
         <button className="button secondary small" onClick={() => select(new Set())}>Ryd valg</button>
       </div>}
-      {rows.length ? <div className="table-scroll"><table>
-        <thead><tr><th><input type="checkbox" aria-label="Vælg alle på siden" disabled={loading} checked={rows.every(row => selection.has(row.id))} onChange={event => selectVisible(event.target.checked)} /></th>
-          {visibleColumns.map(item => <th key={item.id} aria-sort={sort.id === item.id ? sort.asc ? 'ascending' : 'descending' : 'none'}>
+      {rows.length ? <div className="table-scroll">
+        <div className="mobile-table-tools">
+          <label className="check-row"><input type="checkbox" disabled={loading} checked={rows.every(row => selection.has(row.id))} onChange={event => selectVisible(event.target.checked)} />Vælg alle på siden</label>
+          <div className="inline"><select aria-label="Sortér ansøgninger efter" value={sort.id} onChange={event => {
+            setSort({ id: event.target.value, asc: event.target.value !== 'created_at' }); setPage(0);
+          }}>{cols.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+          <button className="icon-btn" type="button" aria-label={sort.asc ? 'Sortér faldende' : 'Sortér stigende'} onClick={() => { setSort({ ...sort, asc: !sort.asc }); setPage(0); }}>{sort.asc ? <ArrowUp size={17} /> : <ArrowDown size={17} />}</button></div>
+        </div>
+        <table className="responsive-table" role="table" aria-label="Ansøgninger">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader"><input type="checkbox" aria-label="Vælg alle på siden" disabled={loading} checked={rows.every(row => selection.has(row.id))} onChange={event => selectVisible(event.target.checked)} /></th>
+          {visibleColumns.map(item => <th role="columnheader" key={item.id} aria-sort={sort.id === item.id ? sort.asc ? 'ascending' : 'descending' : undefined}>
             <button type="button" className="table-sort" onClick={() => { setSort({ id: item.id, asc: sort.id === item.id ? !sort.asc : true }); setPage(0); }}>
               {item.label}{sort.id === item.id && (sort.asc ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}</button>
           </th>)}</tr></thead>
-        <tbody>{rows.map(item => <tr key={item.id}><td><input type="checkbox" aria-label={'Vælg ' + item.full_name} disabled={loading} checked={selection.has(item.id)} onChange={event => {
+        <tbody role="rowgroup">{rows.map(item => <tr role="row" key={item.id}><td role="cell" className="select-cell"><input type="checkbox" aria-label={'Vælg ' + item.full_name} disabled={loading} checked={selection.has(item.id)} onChange={event => {
           const next = new Set(selection); if (event.target.checked) next.add(item.id); else next.delete(item.id); select(next);
-        }} /></td>{visibleColumns.map(col => <td key={col.id}>{col.content(item)}</td>)}</tr>)}</tbody>
+        }} /></td>{visibleColumns.map(col => <td role="cell" className={col.id === 'full_name' ? 'name-cell' : undefined} key={col.id}>
+          <span className="mobile-cell-label">{col.label}</span><div>{col.content(item)}</div>
+        </td>)}</tr>)}</tbody>
       </table></div> : <Empty title={loading ? 'Henter ansøgninger…' : 'Ingen ansøgninger fundet'}>{loading ? undefined : 'Prøv at ændre søgningen eller filtrene.'}</Empty>}
       <div className="pagination">
         <span>{count ? (page * pageSize + 1) + '–' + Math.min((page + 1) * pageSize, count) + ' af ' + count : '0 ansøgninger'}</span>
@@ -239,6 +249,7 @@ function DynamicValue({ step, value, update }: { step: Step; value: Value; updat
 export function ApplicationDetail({ id, revision, refresh }: { id: string; revision: number; refresh: () => void }) {
   const [note, setNote] = useState('');
   const [confirm, setConfirm] = useState(false);
+  const [section, setSection] = useState<'answers' | 'notes' | 'history'>('answers');
   const action = useAction(refresh);
   const { data, error, loading } = useQuery(async () => {
     const [application, notes, history] = await Promise.all([
@@ -253,41 +264,54 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
   if (error) return <Notice error>{error}</Notice>;
   if (!data?.item) return <Empty title={loading ? 'Henter ansøgningen…' : 'Ansøgningen blev ikke fundet'}><a href="#/admin/applications">Tilbage til ansøgninger</a></Empty>;
   const { item, notes, history, version } = data;
+  const answers = version ? [...version.config.steps, ...version.config.contact].filter(step => Object.hasOwn(item.answers, step.id)) : [];
   return <>
     <a className="text-link back-link" href="#/admin/applications"><ArrowLeft size={16} />Ansøgninger</a>
     <div className="page-heading"><div><h1>{item.full_name}</h1><p>{item.reference} · {date(item.created_at)}</p></div>
-      <div className="inline wrap"><button className="button secondary" onClick={() => download(item.reference + '.json', JSON.stringify({
+      <details className="record-actions"><summary className="button secondary">Flere handlinger <ChevronDown size={16} aria-hidden /></summary>
+      <div className="panel"><button className="button secondary" onClick={() => download(item.reference + '.json', JSON.stringify({
         reference: item.reference, year: item.season_year, version: item.version_id, name: item.full_name, email: item.email, phone: item.phone, age: item.age, birthDate: item.birth_date, ageToday: item.age_today,
         ageAtFestival: item.age_at_festival, festivalStart: item.festival_starts_on, language: item.language,
         answers: Object.fromEntries((version ? [...version.config.steps, ...version.config.contact] : []).filter(step => Object.hasOwn(item.answers, step.id)).map(step => [
           step.id, { question: say(step.title, item.language), value: item.answers[step.id], display: displayValue(step, item.answers[step.id], version!.config, item.language) },
         ])), rawAnswers: item.answers, originalOutcome: item.outcome, status: item.status, submitted: item.created_at, notes, history,
       }, null, 2), 'application/json')}><Download size={16} />Eksportér persondata</button>
-      <button className="button danger" onClick={() => setConfirm(true)}><Trash2 size={16} />Slet</button></div>
+      <button className="button danger" onClick={() => setConfirm(true)}><Trash2 size={16} />Slet ansøgning</button></div></details>
     </div>
     {!confirm && action.feedback()}
-    <div className="detail-grid">
-      <section className="panel detail-panel"><h2>Kontakt og status</h2>
-        <dl><dt>E-mail</dt><dd>{item.email}</dd><dt>Telefon</dt><dd>{item.phone ?? '—'}</dd>
-          <dt>Fødselsdato</dt><dd>{item.birth_date ? calendarDate(item.birth_date) : 'Ingen fødselsdato registreret'}</dd>
-          <dt>Alder i dag</dt><dd>{item.age_today == null ? '—' : item.age_today + ' år'}</dd>
-          <dt>Alder ved festivalstart{item.festival_starts_on ? ' · ' + calendarDate(item.festival_starts_on) : ''}</dt>
-          <dd>{item.age_at_festival == null ? '—' : item.age_at_festival + ' år'}</dd>
-          {item.birth_date == null && <><dt>Alder ved tilmelding</dt><dd>{item.age} år</dd></>}
-          <dt>Ventelistegruppe ved tilmelding</dt><dd>{categoryLabel[item.category]}</dd>
-          <dt>Gruppe</dt><dd>{item.original_group_name ?? '—'}</dd>
-          <dt>Oprindelig kvittering</dt><dd>{outcomeLabel[item.outcome]}</dd><dt>Formularversion</dt><dd>{item.season_year} · {version?.published_at ? date(version.published_at) : item.version_id}</dd>
-        </dl>
+    <div className="detail-grid applicant-detail">
+      <section className="panel detail-panel applicant-summary"><div className="section-heading"><h2>Ansøger</h2><StatusBadge status={item.status} /></div>
         <label>Ansøgningsstatus<StatusSelect value={item.status} disabled={action.busy} onChange={status => {
           if (status) void action.run(async () => unwrap(await db.from('busbuds_applications').update({ status }).eq('id', id)), 'Status er opdateret.');
         }} /></label>
+        <dl className="applicant-ages">
+          <div><dt>Alder i dag</dt><dd>{item.age_today == null ? '—' : item.age_today + ' år'}</dd></div>
+          <div><dt>Alder ved festivalstart</dt><dd>{item.age_at_festival == null ? '—' : item.age_at_festival + ' år'}</dd>
+            {item.festival_starts_on && <small>{calendarDate(item.festival_starts_on)}</small>}</div>
+        </dl>
+        <dl className="contact-details">
+          <div><dt>E-mail</dt><dd><a href={'mailto:' + item.email}>{item.email}</a></dd></div>
+          <div><dt>Telefon</dt><dd>{item.phone ? <a href={'tel:' + item.phone}>{item.phone}</a> : '—'}</dd></div>
+          <div><dt>Fødselsdato</dt><dd>{item.birth_date ? calendarDate(item.birth_date) : 'Ingen fødselsdato registreret'}</dd></div>
+          {item.birth_date == null && <div><dt>Alder ved tilmelding</dt><dd>{item.age} år</dd></div>}
+          <div><dt>Ventelistegruppe ved tilmelding</dt><dd>{categoryLabel[item.category]}</dd></div>
+          <div><dt>Gruppe</dt><dd>{item.original_group_name ?? '—'}</dd></div>
+          <div><dt>Oprindelig kvittering</dt><dd>{outcomeLabel[item.outcome]}</dd></div>
+          <div><dt>Formularversion</dt><dd>{item.season_year} · {version?.published_at ? date(version.published_at) : item.version_id}</dd></div>
+        </dl>
       </section>
-      <section className="panel detail-panel"><h2>Indsendte svar</h2>
-        <dl>{version && [...version.config.steps, ...version.config.contact].filter(step => Object.hasOwn(item.answers, step.id)).map(step => <div key={step.id}>
+      <section className="panel detail-sections">
+        <div className="detail-tabs" role="group" aria-label="Ansøgningens indhold">
+          <button type="button" aria-pressed={section === 'answers'} onClick={() => setSection('answers')}>Svar</button>
+          <button type="button" aria-pressed={section === 'notes'} onClick={() => setSection('notes')}>Noter {notes.length > 0 && <span>{notes.length}</span>}</button>
+          <button type="button" aria-pressed={section === 'history'} onClick={() => setSection('history')}>Historik</button>
+        </div>
+        {section === 'answers' && <div className="detail-panel"><h2>Indsendte svar</h2>
+        {version && answers.length ? <dl className="answer-list">{answers.map(step => <div key={step.id}>
           <dt>{say(step.title, item.language)}</dt><dd>{displayValue(step, item.answers[step.id], version.config, item.language)}</dd>
-        </div>)}</dl>
-      </section>
-      <section className="panel detail-panel"><h2>Interne noter</h2>
+        </div>)}</dl> : <p className="muted">Ingen svar at vise.</p>}
+        </div>}
+        {section === 'notes' && <div className="detail-panel"><h2>Interne noter</h2>
         <form className="admin-form" onSubmit={event => {
           event.preventDefault();
           void action.run(async () => {
@@ -299,10 +323,12 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
           <button className="button secondary" disabled={action.busy || !note.trim()}>Gem note</button>
         </form>
         {notes.map(item => <article className="record" key={item.id}><time>{date(item.created_at)}</time><p>{item.body}</p></article>)}
-      </section>
-      <section className="panel detail-panel"><h2>Statushistorik</h2>
+        </div>}
+        {section === 'history' && <div className="detail-panel"><h2>Statushistorik</h2>
         {history.map(item => <article className="record" key={item.id}><time>{date(item.created_at)}</time>
           <p>{item.old_status ? statusLabel[item.old_status] + ' → ' : ''}{statusLabel[item.new_status]}</p></article>)}
+        {!history.length && <p className="muted">Ingen statusændringer endnu.</p>}
+        </div>}
       </section>
     </div>
     {confirm && <Dialog title="Slet personoplysninger" close={() => setConfirm(false)}>

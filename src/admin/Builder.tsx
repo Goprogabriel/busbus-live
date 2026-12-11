@@ -59,7 +59,8 @@ export function Builder({ versions, site, season, festivalDate, mode, refresh }:
 
   return <div className="builder-page">
     <header className="builder-page-heading">
-      <h1>{mode === 'builder' ? 'Formularbygger' : 'Kvitteringer'} <span>{season}</span></h1>
+      <div><h1>{mode === 'builder' ? 'Formularbygger' : 'Kvitteringer'} <span>{season}</span></h1>
+        <p>{mode === 'builder' ? 'Redigér spørgsmål, tekster og rækkefølge.' : 'Redigér det, ansøgeren ser efter indsendelse.'}</p></div>
       <div className="builder-page-actions">
         {version && relevant.length > 1 && <label className="builder-version">
           <span>Version</span>
@@ -99,7 +100,7 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty }: {
   const [saved, setSaved] = useState(version.config);
   const [revision, setRevision] = useState(version.revision);
   const [selected, setSelected] = useState(mode === 'completion' ? 'receipts' : 'welcome');
-  const [panel, setPanel] = useState<'steps' | 'edit' | 'preview'>('steps');
+  const [panel, setPanel] = useState<'steps' | 'edit' | 'preview'>(mode === 'completion' ? 'edit' : 'steps');
   const [contactOpen, setContactOpen] = useState(false);
   const [completion, setCompletion] = useState<Outcome>('adult_open');
   const [language, setLanguage] = useState<Language>('da');

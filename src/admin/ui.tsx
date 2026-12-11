@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, X } from 'lucide-react';
+import { statusLabel, type Status } from '../api';
+
+export function StatusBadge({ status }: { status: Status }) {
+  const tone = status === 'accepted' ? ' badge-good' : status === 'rejected' || status === 'withdrawn' ? ' badge-warm' : '';
+  return <span className={'badge' + tone}>{statusLabel[status]}</span>;
+}
 
 export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
   return <div className={'notice' + (error ? ' error' : '')} role={error ? 'alert' : 'status'}>{error && <AlertCircle size={17} aria-hidden />}{children}</div>;
@@ -9,10 +15,14 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   return <div className="empty"><strong>{title}</strong>{children && <div>{children}</div>}</div>;
 }
 
-export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Dialog({ title, close, children, className }: { title: string; close: () => void; children: ReactNode; className?: string }) {
   const panel = useRef<HTMLDialogElement>(null);
-  useEffect(() => { panel.current?.showModal(); }, []);
-  return <dialog ref={panel} onCancel={event => { event.preventDefault(); close(); }} aria-label={title}>
+  useEffect(() => {
+    const dialog = panel.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return <dialog ref={panel} className={className} onCancel={event => { event.preventDefault(); close(); }} aria-label={title}>
     <header className="dialog-heading"><h2>{title}</h2><button className="icon-btn" type="button" aria-label="Luk" onClick={close}><X size={20} /></button></header>
     {children}
   </dialog>;
