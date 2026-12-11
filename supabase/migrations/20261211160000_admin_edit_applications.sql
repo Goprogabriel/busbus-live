@@ -1,13 +1,14 @@
 -- Administrators can correct an application by hand: contact details, birthday and answers.
--- The age and the waiting-list group follow a changed birthday. Every edit is written to the audit log.
-create or replace function public.busbuds_edit_application(
+-- The age and waiting-list category follow a changed birthday. Every edit is audited.
+create or replace function busbuds_private.edit_application(
   target_id uuid,
   new_name text,
   new_email text,
   new_phone text,
   new_answers jsonb,
-  new_birth_date date default null,
-  expected_updated_at timestamptz default null
+  new_birth_date date,
+  expected_updated_at timestamptz,
+  change_note text
 ) returns timestamptz
 language plpgsql security definer set search_path = ''
 as $$
@@ -59,8 +60,31 @@ begin
   returning updated_at into saved;
 
   insert into public.busbuds_audit(actor, action) values (auth.uid(), 'busbuds_applications.manual_edit');
+  if nullif(btrim(change_note), '') is not null then
+    insert into public.busbuds_notes(application_id, body)
+    values (target_id, left(btrim(change_note), 6000));
+  end if;
   return saved;
 end $$;
 
-revoke all on function public.busbuds_edit_application(uuid, text, text, text, jsonb, date, timestamptz) from public, anon;
-grant execute on function public.busbuds_edit_application(uuid, text, text, text, jsonb, date, timestamptz) to authenticated;
+create or replace function public.busbuds_edit_application(
+  target_id uuid,
+  new_name text,
+  new_email text,
+  new_phone text,
+  new_answers jsonb,
+  new_birth_date date default null,
+  expected_updated_at timestamptz default null,
+  change_note text default null
+) returns timestamptz
+language sql security invoker set search_path = ''
+as $$
+  select busbuds_private.edit_application(
+    target_id, new_name, new_email, new_phone, new_answers, new_birth_date, expected_updated_at, change_note
+  );
+$$;
+
+revoke all on function busbuds_private.edit_application(uuid, text, text, text, jsonb, date, timestamptz, text) from public, anon, service_role;
+revoke all on function public.busbuds_edit_application(uuid, text, text, text, jsonb, date, timestamptz, text) from public, anon, service_role;
+grant execute on function busbuds_private.edit_application(uuid, text, text, text, jsonb, date, timestamptz, text) to authenticated;
+grant execute on function public.busbuds_edit_application(uuid, text, text, text, jsonb, date, timestamptz, text) to authenticated;

@@ -188,6 +188,7 @@ try {
           assert.equal(edit.target_id, application.id);
           assert.equal(edit.expected_updated_at, application.updated_at);
           Object.assign(application, { full_name: edit.new_name, email: edit.new_email, answers: edit.new_answers, updated_at: '2026-12-11T10:00:00Z' });
+          notes.push({ id: notes.length + 1, body: edit.change_note, created_at: application.created_at });
           return route.fulfill({ ...opts, json: application.updated_at });
         }
         case 'busbuds_search':

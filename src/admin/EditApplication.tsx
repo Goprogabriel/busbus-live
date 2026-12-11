@@ -49,8 +49,8 @@ export function EditApplication({ item, version, done, cancel }: {
       unwrap(await db.rpc('busbuds_edit_application', {
         target_id: item.id, new_name: name, new_email: email, new_phone: phone, new_answers: answers,
         new_birth_date: birth || null, expected_updated_at: item.updated_at,
+        change_note: 'Rettet manuelt: ' + changed.join(', ') + '.',
       }));
-      unwrap(await db.from('busbuds_notes').insert({ application_id: item.id, body: 'Rettet manuelt: ' + changed.join(', ') + '.' }));
       return true;
     });
     if (result) done();

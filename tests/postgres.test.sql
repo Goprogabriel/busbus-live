@@ -29,6 +29,11 @@ begin
     raise exception 'Anonymous direct submission succeeded';
   exception when insufficient_privilege then null;
   end;
+  begin
+    perform public.busbuds_edit_application(null, 'Fictional volunteer', 'fake@example.invalid', null, '{}');
+    raise exception 'Anonymous application edit succeeded';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 set local role authenticated;
@@ -41,6 +46,11 @@ begin
   begin
     perform public.busbuds_publish('20000000-0000-0000-0000-000000000028',1,true);
     raise exception 'Non-admin published a form';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.busbuds_edit_application(null, 'Fictional volunteer', 'fake@example.invalid', null, '{}');
+    raise exception 'Non-admin reached the application edit';
   exception when insufficient_privilege then null;
   end;
 end $$;
@@ -121,6 +131,8 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
 do $$
 declare found_apps jsonb;
+declare applicant public.busbuds_applications;
+declare saved_at timestamptz;
 begin
   found_apps := public.busbuds_search(2027, '{"minAge":18,"dynamic":[{"id":"choices","op":"includes","value":"late"},{"id":"slider","op":"gte","value":4}]}', 'answer:slider');
   if (found_apps->>'total')::integer is distinct from 1 then raise exception 'Combined application filtering failed: %', found_apps; end if;
@@ -141,6 +153,32 @@ begin
   end if;
   if (public.busbuds_group_report(2027)->0->>'count')::integer is distinct from 2 then raise exception 'Group normalization failed'; end if;
   if (public.busbuds_dashboard(2027)->>'within_hour')::integer is distinct from 1 then raise exception 'Timing metric wrong'; end if;
+  select * into strict applicant from public.busbuds_applications where birth_date = '2009-06-27';
+  perform public.busbuds_edit_application(applicant.id, applicant.full_name, applicant.email, applicant.phone,
+    applicant.answers, null, applicant.updated_at);
+  if exists (select 1 from public.busbuds_notes where application_id = applicant.id) then
+    raise exception 'Legacy edit unexpectedly created a note';
+  end if;
+  saved_at := public.busbuds_edit_application(applicant.id, ' Corrected volunteer ', 'EDITED@example.invalid',
+    ' 12345678 ', '{"checkbox":true}', '2009-06-25', applicant.updated_at, 'Rettet manuelt: navn og fødselsdato.');
+  if not exists (select 1 from public.busbuds_applications where id = applicant.id and full_name = 'Corrected volunteer'
+      and email = 'edited@example.invalid' and phone = '12345678' and answers = '{"checkbox":true}'
+      and birth_date = '2009-06-25' and age = 18 and category = 'adult'
+      and group_id = applicant.group_id and updated_at = saved_at) then
+    raise exception 'Application edit did not save the corrected details';
+  end if;
+  begin
+    perform public.busbuds_edit_application(applicant.id, 'Stale edit', applicant.email, null, '{}',
+      null, saved_at - interval '1 second', 'Stale edit');
+    raise exception 'Stale application edit succeeded';
+  exception when serialization_failure then null;
+  end;
+  if (select count(*) from public.busbuds_notes where application_id = applicant.id) <> 1
+      or not exists (select 1 from public.busbuds_notes where application_id = applicant.id
+        and author = auth.uid() and body = 'Rettet manuelt: navn og fødselsdato.')
+      or (select count(*) from public.busbuds_audit where action = 'busbuds_applications.manual_edit') <> 2 then
+    raise exception 'Application edits were not recorded correctly';
+  end if;
   perform public.busbuds_set_status(array(select id from public.busbuds_applications), 'review', 2027);
   if (select count(*) from public.busbuds_status_history where new_status = 'review') <> 4 then raise exception 'Audit history did not record status updates'; end if;
   perform public.busbuds_delete_application((select id from public.busbuds_applications limit 1));
