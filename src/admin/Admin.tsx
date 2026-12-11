@@ -1,5 +1,5 @@
 import { db } from './db';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDownToLine, ArrowUpRight, CalendarDays, ChevronRight, ClipboardList, GitBranch, Inbox, LayoutGrid, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings2, Users } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { Brand } from '../PublicForm';
@@ -96,12 +96,16 @@ function AdminNavigation({ page, email, close }: { page: string; email: string; 
 function Workspace({ route, email }: { route: string; email: string }) {
   const [revision, bump] = useState(0);
   const [requestedYear, setYear] = useState(() => Number(localStorage.getItem('busbuds-admin-year')) || 2027);
+  const [temporaryYear, setTemporaryYear] = useState<number>();
+  const [builderVisit, resetBuilder] = useState(0);
+  const builderDirty = useRef(false);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const refresh = () => bump(value => value + 1);
   const rawPage = route.split('?')[0].split('/')[2];
   const id = route.split('?')[0].split('/')[3];
   const page = tabs.find(item => item.id === rawPage) ?? tabs[0];
+  const editingForm = page.id === 'builder' || page.id === 'completion';
   const query = new URLSearchParams(route.split('?')[1] ?? '');
   const validId = /^[a-f0-9-]{36}$/i;
   const { data, error, loading } = useQuery(async () => {
@@ -118,11 +122,11 @@ function Workspace({ route, email }: { route: string; email: string }) {
   const liveYear = versions.find(item => item.id === site.live_version)?.season_year;
   const years = data?.seasons.length ? data.seasons.map(item => item.year) : [2027];
 
-  useEffect(() => {
-    const receive = (event: Event) => setYear((event as CustomEvent<number>).detail);
-    window.addEventListener('busbuds-season', receive);
-    return () => window.removeEventListener('busbuds-season', receive);
-  }, []);
+  const selectYear = (year: number) => {
+    setYear(year);
+    localStorage.setItem('busbuds-admin-year', String(year));
+  };
+  const markBuilderDirty = useCallback((dirty: boolean) => { builderDirty.current = dirty; }, []);
   useEffect(() => {
     setDrawer(false);
     window.scrollTo(0, 0);
@@ -155,10 +159,15 @@ function Workspace({ route, email }: { route: string; email: string }) {
         </div>
         <div className="topbar-right">
           {data && <a className="topbar-status" href="#/admin/waiting"><span className={'status-dot' + (site.accepting ? ' is-open' : '')} />{site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger'}</a>}
-          <label><CalendarDays size={16} aria-hidden /><span>Festivalår</span><select aria-label="Festivalår" value={season.year} onChange={event => {
-            setYear(Number(event.target.value)); localStorage.setItem('busbuds-admin-year', event.target.value);
+          <label><CalendarDays size={16} aria-hidden /><span>Festivalår</span><select aria-label="Festivalår" value={editingForm && temporaryYear ? temporaryYear : season.year} onChange={event => {
+            if (editingForm && builderDirty.current && !window.confirm('Skift festivalår, og kassér de ændringer, du ikke har gemt?')) return;
+            setTemporaryYear(undefined);
+            if (editingForm) resetBuilder(value => value + 1);
+            selectYear(Number(event.target.value));
             if (page.id === 'applications' && (id || query.has('group'))) location.hash = '#/admin/applications';
-          }}>{years.map(year => <option key={year} value={year}>{year}</option>)}</select></label>
+          }}>{years.map(year => <option key={year} value={year}>{year}</option>)}
+            {editingForm && temporaryYear && !years.includes(temporaryYear) && <option value={temporaryYear}>{temporaryYear} (kladde)</option>}
+          </select></label>
         </div>
       </header>
       <main className="workspace">
@@ -172,7 +181,9 @@ function Workspace({ route, email }: { route: string; email: string }) {
                 <Applications key={season.year + group} year={season.year} versions={versions} revision={revision} group={validId.test(group) ? group : ''} refresh={refresh} />;
             }
             case 'groups': return <Groups key={season.year} year={season.year} revision={revision} refresh={refresh} />;
-            case 'builder': case 'completion': return <Builder key={page.id} versions={versions} site={site} season={season.year} festivalDate={season.starts_on ?? undefined} mode={page.id} refresh={refresh} />;
+            case 'builder': case 'completion': return <Builder key={page.id + builderVisit} versions={versions} site={site} season={season.year}
+              seasons={data?.seasons ?? []} mode={page.id} refresh={refresh} selectYear={selectYear}
+              onDirty={markBuilderDirty} onTemporaryYear={setTemporaryYear} />;
             case 'settings': return <SiteSettings site={site} versions={versions} season={season} refresh={refresh} />;
           }
         })()}

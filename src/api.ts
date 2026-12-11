@@ -23,6 +23,7 @@ export interface Version {
   config: FormConfig;
   revision: number;
   published_at: string | null;
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }

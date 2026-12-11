@@ -112,11 +112,16 @@ try {
     let liveVersion = null;
     let accepting = false;
     const newDraftId = 'cc6a45e8-0ddc-4c79-9a72-598be78f9999';
-    let season = { year: 2027, minor: 'open', adult: 'full', starts_on: exampleFestivalDate };
-    let version = {
+    const season = { year: 2027, minor: 'open', adult: 'full', starts_on: exampleFestivalDate };
+    const version = {
       id: 'cc6a45e8-0ddc-4c79-9a72-598be78f2027', season_year: 2027, config: structuredClone(example),
       revision: 1, published_at: null, created_at: '2026-12-11T08:30:00Z', updated_at: '2026-12-11T08:30:00Z',
     };
+    const seasons = [season];
+    const versions = [version];
+    const publishRequests = [];
+    let draftCreates = 0;
+    let draftUpdates = 0;
     const group = {
       id: '20000000-0000-0000-0000-000000000002', season_year: 2027, name: 'Orange Hold', notes: '',
       count: 2, minors: 1, experienced: 1, unknown_experience: 0, fastest_minutes: 24, within_hour: 1,
@@ -140,10 +145,11 @@ try {
         case 'busbuds_is_admin': return route.fulfill({ ...opts, json: allowAdmin });
         case 'busbuds_seasons':
           if (route.request().method() === 'PATCH') {
-            season = { ...season, ...route.request().postDataJSON() };
-            return route.fulfill({ ...opts, json: { year: season.year } });
+            const selected = seasons.find(item => 'eq.' + item.year === url.searchParams.get('year'));
+            Object.assign(selected, route.request().postDataJSON());
+            return route.fulfill({ ...opts, json: { year: selected.year } });
           }
-          return route.fulfill({ ...opts, json: [season] });
+          return route.fulfill({ ...opts, json: seasons });
         case 'busbuds_group_report': return route.fulfill({ ...opts, json: [group] });
         case 'busbuds_dashboard': return route.fulfill({ ...opts, json: {
           total: 26, minor: 8, adult: 18, today: 2, last_seven: 11,
@@ -169,20 +175,36 @@ try {
         case 'busbuds_status_history':
           return route.fulfill({ ...opts, json: [{ id: 1, old_status: null, new_status: application.status, created_at: application.created_at }] });
         case 'busbuds_versions':
-          if (route.request().method() === 'POST') {
-            version = { ...version, ...route.request().postDataJSON(), id: newDraftId, revision: 1, published_at: null };
-            return route.fulfill({ ...opts, json: { id: version.id } });
-          }
           if (route.request().method() === 'PATCH') {
-            version = { ...version, ...route.request().postDataJSON(), revision: version.revision + 1 };
-            return route.fulfill({ ...opts, json: { revision: version.revision } });
+            const selected = versions.find(item => 'eq.' + item.id === url.searchParams.get('id'));
+            assert.equal(url.searchParams.get('revision'), 'eq.' + selected.revision);
+            assert.equal(selected.published_at, null);
+            draftUpdates++;
+            Object.assign(selected, route.request().postDataJSON(), { revision: selected.revision + 1 });
+            return route.fulfill({ ...opts, json: { revision: selected.revision } });
           }
-          return route.fulfill({ ...opts, json: url.searchParams.has('id') ? version : [version] });
+          return route.fulfill({ ...opts, json: url.searchParams.has('id') ? versions.find(item => 'eq.' + item.id === url.searchParams.get('id')) : versions });
+        case 'busbuds_create_draft': {
+          draftCreates++;
+          const created = route.request().postDataJSON();
+          assert.equal(created.selected_year, 2028);
+          assert.equal(created.festival_start, '2028-07-01');
+          assert.equal(created.draft_config.copy.welcomeTitle.da, 'Velkommen til 2028');
+          assert.equal(created.draft_config.completion.adult_full.title.da, 'Du er på ventelisten');
+          seasons.unshift({ year: 2028, minor: 'open', adult: 'open', starts_on: created.festival_start });
+          versions.unshift({
+            id: newDraftId, season_year: 2028, config: created.draft_config, revision: 1,
+            created_at: '2026-12-11T09:30:00Z', updated_at: '2026-12-11T09:30:00Z', published_at: null,
+          });
+          return route.fulfill({ ...opts, json: { id: newDraftId, revision: 1 } });
+        }
         case 'busbuds_publish': {
           const publication = route.request().postDataJSON();
-          assert.deepEqual(publication, { version_id: newDraftId, expected_revision: 1, go_live: true });
-          version = { ...version, published_at: '2026-12-11T09:30:00Z' };
-          liveVersion = version.id;
+          publishRequests.push(publication);
+          const selected = versions.find(item => item.id === publication.version_id);
+          assert.equal(publication.expected_revision, selected.revision);
+          if (!selected.published_at) Object.assign(selected, { published_at: selected.created_at, revision: selected.revision + 1 });
+          if (publication.go_live) liveVersion = selected.id;
           return route.fulfill({ ...opts, status: 204 });
         }
         case 'busbuds_site':
@@ -373,19 +395,62 @@ try {
     await page.getByRole('button', { name: 'Historik' }).click();
     await page.getByRole('heading', { name: 'Statushistorik' }).waitFor();
     await openAdminPage(page, 'Formularbygger', tag === 'mobile');
-    await page.getByRole('button', { name: 'Ny kladde', exact: true }).click();
-    const draftDialog = page.getByRole('dialog', { name: 'Opret en kladde' });
-    await draftDialog.getByRole('button', { name: 'Opret kladde' }).click();
-    await page.getByText('Kladden er oprettet.', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Udgiv', exact: true }).click();
-    const publishDialog = page.getByRole('dialog', { name: 'Udgiv formular' });
-    await publishDialog.getByRole('button', { name: 'Udgiv på forsiden' }).click();
-    await page.getByText('På forsiden', { exact: true }).waitFor();
-    assert.equal(liveVersion, newDraftId);
+    await page.getByRole('button', { name: 'Udgiv kladde', exact: true }).click();
+    const publishDialog = page.getByRole('dialog', { name: /^Udgiv kladde for/ });
+    await publishDialog.getByRole('button', { name: 'Bekræft udgivelse' }).click();
+    await page.getByRole('button', { name: 'Udgivet udgave' }).and(page.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(liveVersion, null);
+    const selectLive = page.getByRole('button', { name: 'Vælg liveformular' });
+    const liveDialog = page.getByRole('dialog', { name: 'Vælg liveformular' });
+    await selectLive.click();
+    await liveDialog.getByRole('button', { name: 'Vis på forsiden' }).click();
+    await page.getByRole('heading', { name: 'Forsiden viser formularen for 2027' }).waitFor();
+    assert.equal(liveVersion, version.id);
     await page.getByRole('button', { name: 'Redigér som kladde' }).click();
-    await page.getByRole('dialog', { name: 'Opret en kladde' }).waitFor();
-    assert.equal(await page.getByLabel('Kopiér fra').inputValue(), newDraftId);
-    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Afprøv kladde' }).waitFor();
+    await page.getByRole('button', { name: 'Nyt festivalår' }).click();
+    const yearDialog = page.getByRole('dialog', { name: 'Nyt festivalår' });
+    await yearDialog.waitFor();
+    await screenshot(page, tag + '-new-year');
+    assert.equal(await yearDialog.getByLabel('Nyt år', { exact: true }).inputValue(), '2028');
+    assert.equal(await yearDialog.getByLabel('Kopiér fra').inputValue(), version.id);
+    await yearDialog.getByLabel('Festivalens første dag (valgfri)').fill('2028-07-01');
+    await yearDialog.getByRole('button', { name: 'Åbn kladde' }).click();
+    await page.getByRole('heading', { name: 'Formularbygger 2028' }).waitFor();
+    assert.equal(await page.getByLabel('Festivalår', { exact: true }).inputValue(), '2028');
+    await page.getByRole('button', { name: 'Velkomst', exact: true }).click();
+    await welcomeTitle.fill('Velkommen til 2028');
+    await page.getByRole('button', { name: 'Udgivet udgave' }).click();
+    await page.getByText('Ingen udgivet formular for 2028').waitFor();
+    await page.getByRole('button', { name: 'Gå til kladden' }).click();
+    assert.equal(await welcomeTitle.inputValue(), 'Velkommen til 2028');
+    const updatesBeforePreview = draftUpdates;
+    await page.getByRole('button', { name: 'Afprøv kladde' }).click();
+    await page.getByRole('heading', { name: 'Velkommen til 2028' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Start ansøgning' }).isEnabled(), true);
+    await screenshot(page, tag + '-unsaved-preview');
+    assert.equal(draftCreates, 0);
+    assert.equal(draftUpdates, updatesBeforePreview);
+    assert.equal(versions.length, 1);
+    assert.equal(liveVersion, version.id);
+    await page.getByRole('button', { name: 'Gem kladde', exact: true }).click();
+    await page.getByText('Alle ændringer er gemt', { exact: true }).waitFor();
+    assert.equal(draftCreates, 1);
+    await page.reload();
+    await page.getByRole('heading', { name: 'Formularbygger 2028' }).waitFor();
+    await page.getByRole('button', { name: 'Velkomst', exact: true }).click();
+    assert.equal(await welcomeTitle.inputValue(), 'Velkommen til 2028');
+    await page.getByRole('button', { name: 'Udgiv kladde' }).click();
+    await publishDialog.getByRole('button', { name: 'Bekræft udgivelse' }).click();
+    await page.getByRole('button', { name: 'Redigér som kladde' }).waitFor();
+    assert.equal(liveVersion, version.id);
+    await selectLive.click();
+    await screenshot(page, tag + '-live-picker');
+    await liveDialog.getByRole('button', { name: 'Vis på forsiden' }).click();
+    await page.getByRole('heading', { name: 'Forsiden viser formularen for 2028' }).waitFor();
+    assert.equal(liveVersion, newDraftId);
+    assert.deepEqual(publishRequests.map(item => item.go_live), [false, true, false, true]);
+    await page.getByLabel('Festivalår', { exact: true }).selectOption('2027');
     await openAdminPage(page, 'Ventelister', tag === 'mobile');
     await page.getByRole('heading', { name: 'Forsiden er lukket for ansøgninger' }).waitFor();
     await screenshot(page, tag + '-waiting');

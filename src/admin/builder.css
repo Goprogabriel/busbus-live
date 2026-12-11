@@ -23,15 +23,31 @@
 
 .builder-page-heading h1 span { color: var(--muted); font-size: .55em; font-weight: 570; letter-spacing: 0; }
 
-.builder-page-actions, .builder-save-actions, .builder-status-copy {
+.builder-save-actions, .builder-status-copy {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.builder-version { display: flex; align-items: center; gap: 7px; color: var(--muted); min-width: 0; }
-.builder-version select { width: auto; max-width: min(230px, 60vw); }
+.builder-live-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: #edf3ee;
+  border-color: #d7e4da;
+}
+.builder-live-summary h2 { font-size: 1.14rem; font-weight: 720; }
+.builder-live-summary p { margin-top: 3px; color: var(--muted); font-size: .92rem; }
+.builder-version-tabs { display: flex; gap: 15px; border-bottom: 1px solid var(--line); margin: 14px 0; }
+.builder-version-tabs button { padding: 8px 13px; min-height: 43px; border-bottom: 2px solid transparent; font-weight: 670; color: var(--muted); }
+.builder-version-tabs button:hover { color: var(--green); }
+.builder-version-tabs button[aria-pressed="true"] { border-color: var(--green); color: var(--green); }
+.builder-history { width: min(100%, 410px); margin-block: 0 12px; }
+.builder-history summary { cursor: pointer; color: var(--green); font-weight: 650; }
+.builder-history label { display: grid; gap: 4px; margin-top: 8px; }
 
 .builder-status {
   position: sticky;
@@ -258,8 +274,6 @@
 .builder-preview-controls select { min-height: 38px; }
 .builder-preview { padding: clamp(9px, 2vw, 20px); background: #eef0ea; }
 .builder-preview.phone .apply-preview { max-width: 390px; min-height: 480px; }
-.builder-publish { display: grid; gap: 12px; }
-.builder-publish > .button { justify-self: start; }
 
 .admin-shell dialog.content-picker { width: min(660px, calc(100vw - 28px)); }
 .content-picker section { margin-top: 16px; }
@@ -283,11 +297,13 @@
   .builder-layout:not([data-panel="steps"]) .builder-steps { display: none; }
   .builder-steps { border-right: 0; }
   .builder-work { position: static; max-height: none; overflow: visible; }
-  .builder-work-header { scroll-margin-top: 104px; }
+  .builder-work-header { scroll-margin-top: 155px; }
   .move-controls .icon-btn { min-width: 33px; min-height: 31px; }
   .builder-back { display: inline-flex; min-height: 38px; margin-bottom: 6px; }
   .builder-work-header { padding-block-start: 7px; }
   .builder-status { padding: 8px 10px; }
+  .builder-live-summary { grid-template-columns: auto minmax(0, 1fr); }
+  .builder-live-summary > .button { grid-column: 2; justify-self: start; }
   .builder-edit-tools .builder-switch:last-child { margin-inline-start: 0; }
   .builder-save-actions .button { padding-inline: 10px; }
 }

@@ -1,15 +1,16 @@
 import { db } from './db';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Eye, GitBranch, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Eye, GitBranch, Globe, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { FormExperience } from '../PublicForm';
-import { date, outcomeLabel, unwrap, type Site, type Version } from '../api';
-import { example, typeDemo } from '../example';
+import { date, outcomeLabel, unwrap, type Season, type Site, type Version } from '../api';
+import { example } from '../example';
 import {
   bilingual, configIssues, isChoice, isInfo, makeStep, operators, outcomes, say, withBirthDates,
-  type FieldType, type Language, type Outcome, type Step,
+  type FieldType, type FormConfig, type Language, type Outcome, type Step,
 } from '../../supabase/functions/_shared/form.ts';
 import { CompletionFields, CopyFields, QuestionContent, QuestionLogic, QuestionSettings, operatorNames, typeNames } from './BuilderFields';
 import { ContentPicker, StepTypeIcon } from './BuilderPicker';
+import { LiveFormDialog, NewYearDialog } from './BuilderVersions';
 import { Dialog, Empty, Notice, useAction } from './ui';
 import './builder.css';
 
@@ -21,92 +22,135 @@ const fixedSteps = {
   copy: 'Fælles tekster',
 } as const;
 
-export function Builder({ versions, site, season, festivalDate, mode, refresh }: {
-  versions: Version[]; site: Site; season: number; festivalDate?: string; mode: 'builder' | 'completion'; refresh: () => void;
-}) {
-  const relevant = versions.filter(version => version.season_year === season);
-  const newestDraft = relevant.find(version => !version.published_at);
-  const displayed = newestDraft ?? relevant.find(version => version.id === site.live_version) ?? relevant[0];
-  const [selectedVersion, setSelectedVersion] = useState(displayed?.id);
-  const [hasEdits, setHasEdits] = useState(false);
-  const [copyDialog, showCopy] = useState(false);
-  const [copyYear, setCopyYear] = useState(String(season));
-  const [source, setSource] = useState(displayed?.id ?? 'example');
-  const action = useAction(refresh);
-  const version = relevant.find(item => item.id === selectedVersion) ?? displayed;
+type NewYear = { year: number; config: FormConfig; startsOn: string };
+type DraftRecord = Pick<Version, 'id' | 'revision'>;
 
-  function openCopy() {
-    setCopyYear(String(season));
-    setSource(version?.id ?? 'example');
-    showCopy(true);
+export function Builder({ versions, site, season, seasons, mode, refresh, selectYear, onDirty, onTemporaryYear }: {
+  versions: Version[]; site: Site; season: number; seasons: Season[]; mode: 'builder' | 'completion';
+  refresh: () => void; selectYear: (year: number) => void; onDirty: (dirty: boolean) => void;
+  onTemporaryYear: (year?: number) => void;
+}) {
+  const [plan, setPlan] = useState<NewYear>();
+  const [view, setView] = useState<'draft' | 'published'>('draft');
+  const [historyId, setHistoryId] = useState('');
+  const [releaseId, setReleaseId] = useState('');
+  const [draftEpoch, resetDraft] = useState(0);
+  const [restore, setRestore] = useState<{ config: FormConfig; key: number }>();
+  const [draftChanged, setDraftChanged] = useState(false);
+  const [newYearOpen, setNewYearOpen] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
+  const year = plan?.year ?? season;
+  const seasonInfo = seasons.find(item => item.year === year);
+  const festivalDate = seasonInfo?.starts_on ?? (plan?.startsOn || undefined);
+  const relevant = versions.filter(item => item.season_year === year);
+  const draft = relevant.find(item => !item.published_at && !item.archived_at);
+  const releases = relevant.filter(item => item.published_at).sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!));
+  const latest = releases[0];
+  const published = releases.find(item => item.id === historyId) ?? latest;
+  const live = versions.find(item => item.id === site.live_version);
+  const seed = restore?.config ?? plan?.config ?? draft?.config ?? (latest ? withBirthDates(latest.config) : example);
+  const released = releaseId && releases.some(item => item.id === releaseId);
+  const activeView = released ? 'published' : view;
+  const activeRelease = released ? latest : published;
+
+  useEffect(() => {
+    onDirty(draftChanged || Boolean(plan));
+  }, [draftChanged, plan, onDirty]);
+  useEffect(() => () => { onDirty(false); onTemporaryYear(); }, [onDirty, onTemporaryYear]);
+  useEffect(() => {
+    if (plan && season === plan.year && seasonInfo) {
+      setPlan(undefined);
+      onTemporaryYear();
+    }
+  }, [plan, season, seasonInfo, onTemporaryYear]);
+  useEffect(() => {
+    if (released) {
+      setView('published');
+      setHistoryId('');
+      setRestore(undefined);
+      resetDraft(value => value + 1);
+      setReleaseId('');
+    }
+  }, [released]);
+
+  function startYear(newYear: NewYear) {
+    if ((draftChanged || plan) && !window.confirm('Start det nye år, og kassér de ændringer, du ikke har gemt?')) return;
+    setPlan(newYear);
+    onTemporaryYear(newYear.year);
+    setRestore(undefined);
+    setHistoryId('');
+    setView('draft');
+    setNewYearOpen(false);
   }
 
-  async function copy() {
-    const year = Number(copyYear);
-    const original = versions.find(item => item.id === source);
-    if (!Number.isInteger(year) || year < 2020 || year > 2200) return;
-    if (hasEdits && !window.confirm('Opret en ny kladde fra den gemte version, og kassér de ændringer, du ikke har gemt?')) return;
-    const created = await action.run(async () => {
-      if (!versions.some(item => item.season_year === year)) {
-        const insert = await db.from('busbuds_seasons').insert({ year });
-        if (insert.error && insert.error.code !== '23505') throw new Error(insert.error.message);
-      }
-      return unwrap(await db.from('busbuds_versions').insert({
-        season_year: year, config: withBirthDates(original?.config ?? (source === 'all-types' ? typeDemo : example)),
-      }).select('id').single()) as { id: string };
-    }, 'Kladden er oprettet.');
-    if (created) {
-      localStorage.setItem('busbuds-admin-year', String(year));
-      setSelectedVersion(created.id);
-      setHasEdits(false);
-      showCopy(false);
-      window.dispatchEvent(new CustomEvent('busbuds-season', { detail: year }));
+  function editPublished(snapshot: Version) {
+    if (snapshot.id !== latest?.id) {
+      if ((draft || draftChanged) && !window.confirm('Indlæs denne udgave i kladden? Kladden i databasen ændres først, når du gemmer.')) return;
+      setRestore(current => ({ config: withBirthDates(snapshot.config), key: (current?.key ?? 0) + 1 }));
     }
+    setView('draft');
+  }
+
+  function createdDraft() {
+    if (!plan) return;
+    selectYear(plan.year);
   }
 
   return <div className="builder-page">
     <header className="builder-page-heading">
-      <div><h1>{mode === 'builder' ? 'Formularbygger' : 'Kvitteringer'} <span>{season}</span></h1>
-        <p>{mode === 'builder' ? 'Redigér spørgsmål, tekster og rækkefølge.' : 'Redigér det, ansøgeren ser efter indsendelse.'}</p></div>
-      <div className="builder-page-actions">
-        {version && relevant.length > 1 && <label className="builder-version">
-          <span>Version</span>
-          <select value={version.id} onChange={event => {
-            if (hasEdits && !window.confirm('Skift version, og kassér de ændringer, du ikke har gemt?')) return;
-            setHasEdits(false);
-            setSelectedVersion(event.target.value);
-          }}>{relevant.map(item => <option key={item.id} value={item.id}>
-            {item.id === site.live_version ? 'På forsiden' : item.published_at ? 'Udgivet' : 'Kladde'} · {date(item.created_at)}
-          </option>)}</select>
-        </label>}
-        <button className="button secondary" onClick={openCopy}>
-          <Plus size={16} aria-hidden />Ny kladde
-        </button>
-      </div>
+      <div><h1>{mode === 'builder' ? 'Formularbygger' : 'Kvitteringer'} <span>{year}</span></h1>
+        <p>{mode === 'builder' ? 'Redigér og afprøv kladden for hvert festivalår.' : 'Redigér det, ansøgeren ser efter indsendelse.'}</p></div>
+      {mode === 'builder' && <button className="button primary" onClick={() => setNewYearOpen(true)} disabled={Boolean(releaseId)}>
+        <Plus size={17} aria-hidden />Nyt festivalår
+      </button>}
     </header>
-    {!copyDialog && action.feedback()}
-    {version ? <Editor key={version.id} version={version} site={site} festivalDate={festivalDate} mode={mode} refresh={refresh} onDirty={setHasEdits} onEditPublished={openCopy} />
-      : <Empty title="Ingen formular for dette år">Brug Ny kladde til at vælge en skabelon eller kopiere en tidligere formular.</Empty>}
-    {copyDialog && <Dialog title="Opret en kladde" close={() => showCopy(false)}>
-      <form className="admin-form" onSubmit={event => { event.preventDefault(); void copy(); }}>
-        <label>Festivalår<input required type="number" min={2020} max={2200} value={copyYear} onChange={event => setCopyYear(event.target.value)} /></label>
-        <label>Kopiér fra<select value={source} onChange={event => setSource(event.target.value)}>
-          <option value="example">Busbuds-eksempel</option><option value="all-types">Eksempel med alle felttyper</option>
-          {versions.map(item => <option key={item.id} value={item.id}>{item.season_year} · {item.published_at ? 'Udgivet' : 'Kladde'} · {date(item.created_at)}</option>)}
+    <section className="panel builder-live-summary" aria-label="Aktiv formular">
+      <span className="metric-icon"><Globe size={20} aria-hidden /></span>
+      <div><h2>{live ? 'Forsiden viser formularen for ' + live.season_year : 'Ingen formular på forsiden'}</h2>
+        <p>{live?.published_at ? 'Udgivet ' + date(live.published_at) + ' · ' + (site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger')
+          : 'Vælg en udgivet formular, når den er klar.'}</p></div>
+      <button className="button secondary" onClick={() => setLiveOpen(true)}>Vælg liveformular</button>
+    </section>
+    <div className="builder-version-tabs" role="group" aria-label="Formularudgave">
+      <button type="button" aria-pressed={activeView === 'draft'} onClick={() => setView('draft')}>Kladde</button>
+      <button type="button" aria-pressed={activeView === 'published'} onClick={() => setView('published')}>Udgivet udgave</button>
+    </div>
+
+    <div hidden={activeView !== 'draft'}>
+      <Editor key={'draft-' + year + '-' + draftEpoch + '-' + (restore?.key ?? 0)} version={draft} initialConfig={seed} year={year}
+        festivalDate={festivalDate ?? undefined} mode={mode} refresh={refresh} onDirty={setDraftChanged} onCreated={createdDraft}
+        onPublished={setReleaseId} pendingRelease={Boolean(releaseId)} />
+    </div>
+    {activeView === 'published' && (activeRelease ? <>
+      {releases.length > 1 && <details className="builder-history">
+        <summary>Tidligere udgaver</summary>
+        <label>Vælg udgave<select value={activeRelease.id} onChange={event => setHistoryId(event.target.value)}>
+          {releases.map(item => <option key={item.id} value={item.id}>
+            {date(item.published_at!)}{item.id === latest?.id ? ' · Nyeste' : ''}{item.id === live?.id ? ' · På forsiden' : ''}
+          </option>)}
         </select></label>
-        {action.feedback()}<button className="button primary" disabled={action.busy}><Plus size={17} />Opret kladde</button>
-      </form>
-    </Dialog>}
+      </details>}
+      <Editor key={activeRelease.id} version={activeRelease} initialConfig={activeRelease.config} year={year}
+        festivalDate={festivalDate ?? undefined} mode={mode} refresh={refresh}
+        isLive={activeRelease.id === live?.id} isHistorical={activeRelease.id !== latest?.id} onEditPublished={() => editPublished(activeRelease)} />
+    </> : <div className="panel"><Empty title={'Ingen udgivet formular for ' + year}>
+      <button type="button" className="text-link" onClick={() => setView('draft')}>Gå til kladden</button>
+    </Empty></div>)}
+    {newYearOpen && <NewYearDialog year={year} seasons={seasons} versions={versions} live={live}
+      create={startYear} close={() => setNewYearOpen(false)} />}
+    {liveOpen && <LiveFormDialog seasons={seasons} releases={versions.filter(item => item.published_at)} live={live} site={site}
+      selectedYear={year} refresh={refresh} close={() => setLiveOpen(false)} />}
   </div>;
 }
 
-function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPublished }: {
-  version: Version; site: Site; festivalDate?: string; mode: 'builder' | 'completion'; refresh: () => void;
-  onDirty: (dirty: boolean) => void; onEditPublished: () => void;
+function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onDirty, onCreated, onPublished, pendingRelease, isLive, isHistorical, onEditPublished }: {
+  version?: Version; initialConfig: FormConfig; year: number; festivalDate?: string; mode: 'builder' | 'completion';
+  refresh: () => void; onDirty?: (dirty: boolean) => void; onCreated?: () => void;
+  onPublished?: (id: string) => void; pendingRelease?: boolean; isLive?: boolean; isHistorical?: boolean; onEditPublished?: () => void;
 }) {
-  const [config, setConfig] = useState(version.config);
-  const [saved, setSaved] = useState(version.config);
-  const [revision, setRevision] = useState(version.revision);
+  const [config, setConfig] = useState(initialConfig);
+  const [saved, setSaved] = useState(version?.config ?? initialConfig);
+  const [record, setRecord] = useState<DraftRecord | undefined>(version ? { id: version.id, revision: version.revision } : undefined);
   const [selected, setSelected] = useState(mode === 'completion' ? 'receipts' : 'welcome');
   const [panel, setPanel] = useState<'steps' | 'edit' | 'preview'>(mode === 'completion' ? 'edit' : 'steps');
   const [contactOpen, setContactOpen] = useState(false);
@@ -123,11 +167,9 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
   const focusNewTitle = useRef(false);
   const [drop, setDrop] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [goLive, setGoLive] = useState(true);
   const action = useAction(refresh);
   const dirty = JSON.stringify(config) !== JSON.stringify(saved);
-  const locked = Boolean(version.published_at);
-  const live = site.live_version === version.id;
+  const locked = Boolean(version?.published_at);
   const isReceipt = selected === 'receipts';
   const all = [...config.steps, ...config.contact];
   const current = all.find(step => step.id === selected);
@@ -139,7 +181,7 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
   const missingText = current && (['da', 'en'] as const).filter(lang => !current.title[lang].trim() ||
     (isChoice(current.type) && current.options.some(option => !option.label[lang].trim())));
 
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   useEffect(() => {
     if (panel === 'steps') return;
     if (window.matchMedia('(max-width: 720px)').matches) workHeader.current?.scrollIntoView({ block: 'nearest' });
@@ -158,10 +200,12 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
     return () => window.removeEventListener('beforeunload', check);
   }, [dirty]);
   useEffect(() => {
-    if (!dirty && version.revision !== revision) {
-      setConfig(version.config); setSaved(version.config); setRevision(version.revision);
+    if (!dirty && version && (!record || (version.id === record.id && version.revision > record.revision))) {
+      setConfig(version.config);
+      setSaved(version.config);
+      setRecord({ id: version.id, revision: version.revision });
     }
-  }, [dirty, revision, version.config, version.revision]);
+  }, [dirty, record, version]);
 
   function update(patch: Partial<Step>) {
     if (!current) return;
@@ -242,30 +286,45 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
     editStep(siblings[index + 1]?.id ?? siblings[index - 1]?.id ?? (isContact ? 'contact' : 'welcome'));
   }
 
-  async function save(): Promise<number> {
-    const updated = unwrap(await db.from('busbuds_versions').update({ config }).eq('id', version.id)
-      .eq('revision', revision).is('published_at', null).select('revision').maybeSingle());
-    if (!updated) throw new Error('Kladden er ændret i en anden fane. Genindlæs siden før du gemmer.');
-    setSaved(config); setRevision(updated.revision);
-    return updated.revision;
+  async function save(): Promise<DraftRecord> {
+    let written: DraftRecord;
+    if (record) {
+      const updated = unwrap(await db.from('busbuds_versions').update({ config }).eq('id', record.id)
+        .eq('revision', record.revision).is('published_at', null).is('archived_at', null).select('revision').maybeSingle());
+      if (!updated) throw new Error('Kladden er ændret i en anden fane. Genindlæs siden før du gemmer.');
+      written = { id: record.id, revision: updated.revision };
+    } else {
+      written = unwrap(await db.rpc('busbuds_create_draft', {
+        selected_year: year, draft_config: config, festival_start: festivalDate ?? null,
+      }).single()) as DraftRecord;
+      onCreated?.();
+    }
+    setSaved(config);
+    setRecord(written);
+    return written;
   }
 
   function publish() {
     const issues = configIssues(config);
     setIssueList(issues);
-    if (!issues.length) {
-      setGoLive(Boolean(festivalDate) || locked);
-      setConfirm(true);
-    }
+    if (!issues.length) setConfirm(true);
   }
 
   async function commit() {
-    const changed = await action.run(async () => {
-      const writtenRevision = dirty ? await save() : revision;
-      unwrap(await db.rpc('busbuds_publish', { version_id: version.id, expected_revision: writtenRevision, go_live: goLive }));
-      return true;
-    }, goLive ? 'Formularen er valgt til forsiden.' : 'Versionen er udgivet.');
-    if (changed) setConfirm(false);
+    const published = await action.run(async () => {
+      const written = !record || dirty ? await save() : record;
+      try {
+        unwrap(await db.rpc('busbuds_publish', { version_id: written.id, expected_revision: written.revision, go_live: false }));
+      } catch (failure) {
+        if (!record) refresh();
+        throw failure;
+      }
+      return written.id;
+    }, 'Kladden er udgivet.');
+    if (published) {
+      setConfirm(false);
+      onPublished?.(published);
+    }
   }
 
   function structure(step: Step, items: Step[], index: number) {
@@ -316,13 +375,19 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
   return <div className="builder-editor">
     <div className="builder-status">
       <div className="builder-status-copy">
-        <span className={'badge' + (live ? ' badge-good' : '')}>{live ? 'På forsiden' : locked ? 'Udgivet' : 'Kladde'}</span>
-        {!locked && <span>{dirty ? 'Ændringer er ikke gemt' : 'Alle ændringer er gemt'}</span>}
+        <span className={'badge' + (isLive ? ' badge-good' : '')}>{isLive ? 'På forsiden' : locked ? 'Udgivet' : 'Kladde'}</span>
+        {locked && version?.published_at && <span>Udgivet {date(version.published_at)}</span>}
+        {!locked && <span>{pendingRelease ? 'Opdaterer den udgivne udgave…' : dirty ? 'Ændringer er ikke gemt'
+          : record ? 'Alle ændringer er gemt' : 'Kladden er endnu ikke gemt'}</span>}
       </div>
       <div className="builder-save-actions">
-        {!locked && <button className="button secondary" disabled={!dirty || action.busy} onClick={() => void action.run(save, 'Kladden er gemt.')}>Gem kladde</button>}
-        {!live && <button className={'button ' + (locked ? 'secondary' : 'primary')} disabled={action.busy} onClick={publish}>{locked ? 'Vælg til forsiden' : 'Udgiv'}</button>}
-        {locked && <button className="button primary" onClick={onEditPublished}>Redigér som kladde</button>}
+        <button type="button" className="button secondary" onClick={() => { setPlay(true); showPreview(); }}>
+          <Eye size={16} aria-hidden />{locked ? 'Afprøv udgave' : 'Afprøv kladde'}
+        </button>
+        {!locked && <button className="button secondary" disabled={Boolean(record && !dirty) || action.busy || pendingRelease}
+          onClick={() => void action.run(save, 'Kladden er gemt.')}>Gem kladde</button>}
+        {!locked && <button className="button primary" disabled={action.busy || pendingRelease} onClick={publish}>Udgiv kladde</button>}
+        {locked && <button className="button primary" onClick={onEditPublished}>{isHistorical ? 'Indlæs som kladde' : 'Redigér som kladde'}</button>}
       </div>
     </div>
     {!confirm && action.feedback()}
@@ -399,7 +464,7 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
             </select></label>
           </div>
           <div className={'builder-preview' + (phone ? ' phone' : '')}>
-            <FormExperience key={play ? 'play' : selected} config={config} year={version.season_year} festivalDate={festivalDate} initialLanguage={previewLanguage}
+            <FormExperience key={play ? 'play' : selected} config={config} year={year} festivalDate={festivalDate} initialLanguage={previewLanguage}
               preview={{ screen: play ? 'welcome' : isContact ? 'contact' : selected === 'copy' ? 'welcome' : selected, compact: phone,
                 navigation: play, outcome: isReceipt ? completion : undefined }} />
           </div>
@@ -434,18 +499,10 @@ function Editor({ version, site, festivalDate, mode, refresh, onDirty, onEditPub
       position={addAfter ? 'Indsættes efter “' + (say(addAfter.title, language) || typeNames[addAfter.type]) + '”.'
         : addTo === 'contact' ? 'Indsættes først under Kontaktoplysninger.' : 'Indsættes lige efter velkomsten.'} />}
 
-    {confirm && <Dialog title={locked ? 'Vælg formular til forsiden' : 'Udgiv formular'} close={() => setConfirm(false)}>
-      <div className="builder-publish">
-        {!locked && <label className="check-row"><input type="checkbox" checked={goLive} disabled={!festivalDate} onChange={event => setGoLive(event.target.checked)} />
-          Vælg også denne version til forsiden
-        </label>}
-        {!festivalDate && <p>Sæt festivaldatoen under <a className="text-link" href="#/admin/settings" target="_blank" rel="noreferrer">Indstillinger</a> før formularen vises på forsiden.</p>}
-        {goLive && festivalDate && <p>Åbn eller luk for nye ansøgninger under Ventelister.</p>}
-        {action.feedback()}
-        <button className="button primary" disabled={action.busy || (goLive && !festivalDate)} onClick={() => void commit()}>
-          {locked ? 'Vælg til forsiden' : goLive ? 'Udgiv på forsiden' : 'Udgiv version'}
-        </button>
-      </div>
+    {confirm && <Dialog title={'Udgiv kladde for ' + year} close={() => setConfirm(false)}>
+      <p>Kladden bliver den nyeste udgivne udgave for {year}. Du vælger bagefter, hvilken udgave forsiden skal vise.</p>
+      {action.feedback()}
+      <button className="button primary" disabled={action.busy} onClick={() => void commit()}>Bekræft udgivelse</button>
     </Dialog>}
   </div>;
 }
