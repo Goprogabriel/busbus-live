@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import PublicForm from './PublicForm';
 import './style.css';
+import './public-form.css';
 
 const Admin = lazy(() => import('./admin/Admin'));
 const Demo = lazy(() => import('./Demo'));

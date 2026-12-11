@@ -116,11 +116,5 @@ Connect the repository to a Cloudflare Pages project, select `main`, set build c
 - `supabase/functions/_shared/form.ts` defines the shared validation and branching model.
 - `supabase/functions/apply/` handles scoped public sessions and validated submissions.
 - `supabase/migrations/` contains the versioned schema and permission model.
-- `src/assets/festival.webp` was produced with the built-in ImageGen tool and depicts a fictional volunteer crew.
-
-<details>
-<summary>Festival image prompt</summary>
-
-Use case photorealistic-natural. Portrait 2:3 editorial photograph for the welcome panel of a Danish volunteer application for a summer music festival. Candid adult volunteer crew viewed mainly from behind, two people wearing muted orange high-visibility vests carrying small supplies toward the festival grounds, scattered tents and an understated orange stage canopy in the middle distance, open Danish meadow, soft golden Scandinavian evening light. Medium-long shot with human figures in middle-lower area and atmospheric pale sky above. Refined 35mm analog editorial photography, gently grainy, earthy olives and warm tangerine, natural colors. No marks, readable letters, graphics, or watermarks. Crop should work at 4:5.
-
-</details>
+- The form uses [Source Sans 3](https://github.com/adobe-fonts/source-sans) under the [SIL Open Font License](public/source-sans-3-OFL.txt).
+- The welcome photo is [Orange Stage (2012)](https://commons.wikimedia.org/wiki/File:Orange_Stage_(2012).jpg) by Bill Ebbesen, licensed [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The WebP is resized and cropped in the public layout.

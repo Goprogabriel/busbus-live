@@ -1,21 +1,37 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowDownRight, ArrowLeft, ArrowRight, BusFront, Check, ChevronDown, Clock3, Globe2, Heart, Pencil } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BusFront, Check, ChevronDown, Clock3, Heart, Pencil } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ApplyError, startApplication, submitApplication, type PublicSession, type Submission } from './api';
 import { example } from './example';
-import festival from './assets/festival.webp';
+import orangeStage from './assets/orange-stage.webp';
 import { fieldError, isInfo, isNumeric, resolve, safeLink, say, type Answers, type FormConfig, type Language, type Outcome, type Step, type Value } from '../supabase/functions/_shared/form.ts';
 
 export function Brand({ name = 'Busbuds' }: { name?: string }) {
   return <div className="brand"><span className="brand-mark"><BusFront size={21} strokeWidth={2.2} aria-hidden /></span><span>{name}</span></div>;
 }
 
-function LanguageSelect({ language, onChange, label }: { language: Language; onChange: (language: Language) => void; label: string }) {
-  return <label className="language-select"><Globe2 size={16} aria-hidden /><span className="sr-only">{label}</span>
+function FormHeader({ name, language, onChange, label }: {
+  name?: string; language: Language; onChange: (language: Language) => void; label: string;
+}) {
+  return <header className="apply-header"><div className="apply-frame apply-header-inner">
+    <Brand name={name} />
+    <label className="language-select"><span className="sr-only">{label}</span>
     <select value={language} onChange={event => onChange(event.target.value as Language)}>
       <option value="da" lang="da">Dansk</option><option value="en" lang="en">English</option>
     </select><ChevronDown size={13} aria-hidden />
-  </label>;
+    </label>
+  </div></header>;
+}
+
+function FestivalPhoto({ language }: { language: Language }) {
+  return <figure className="festival-image">
+    <img src={orangeStage} alt={language === 'da' ? 'Publikum foran Orange Scene på Roskilde Festival' : 'Crowd in front of Orange Stage at Roskilde Festival'}
+      width="1120" height="542" fetchPriority="high" />
+    <figcaption>{language === 'da' ? 'Foto' : 'Photo'}{' '}
+      <a href="https://commons.wikimedia.org/wiki/File:Orange_Stage_(2012).jpg">Bill Ebbesen</a>{' · '}
+      <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>
+    </figcaption>
+  </figure>;
 }
 
 export function displayValue(step: Step, value: Value, config: FormConfig, language: Language): string {
@@ -51,9 +67,9 @@ function Field({ step, value, config, language, onChange, error, compact = false
         : step.options.map(option => ({ id: option.id, label: say(option.label, language) }));
       control = <fieldset className={step.type === 'rating' ? 'choices rating-choices' : 'choices'} aria-describedby={descriptionId}>
         <legend className="sr-only">{title}</legend>
-        {choices.map((choice, index) => {
+        {choices.map(choice => {
           const selected = Array.isArray(value) ? value.includes(String(choice.id)) : value === choice.id;
-          return <label className={'choice' + (selected ? ' selected' : '')} key={String(choice.id)}>
+          return <label className="choice" key={String(choice.id)}>
             <input type={step.type === 'multiple' ? 'checkbox' : 'radio'} name={id} checked={selected} onChange={() => {
               if (step.type !== 'multiple') onChange(choice.id);
               else {
@@ -61,7 +77,7 @@ function Field({ step, value, config, language, onChange, error, compact = false
                 onChange(selected ? before.filter(item => item !== choice.id) : [...before, String(choice.id)]);
               }
             }} />
-            {step.type !== 'rating' && <span className="choice-letter" aria-hidden>{selected ? <Check size={14} /> : index + 1}</span>}{choice.label}
+            <span>{choice.label}</span>
           </label>;
         })}
       </fieldset>;
@@ -303,16 +319,16 @@ export function FormExperience({ config, year, siteKey = '', challenge = '', rec
   const DoneIcon = done?.icon === 'heart' ? Heart : done?.icon === 'clock' ? Clock3 : Check;
   const showProgress = !done && !closed && active !== 'welcome' && cursor > 0;
   return <div lang={language} className={'apply-shell' + (preview ? ' apply-preview' : '') + (preview?.compact ? ' compact-preview' : '')}>
-    <header className="apply-header"><Brand name={t('brand')} /><LanguageSelect language={language} onChange={setLang} label={t('language')} /></header>
-    <div className={'apply-body' + (isHero && !done ? ' hero-layout' : '')}>
+    <FormHeader name={t('brand')} language={language} onChange={setLang} label={t('language')} />
+    <div className={'apply-frame apply-body' + (isHero && !done ? ' hero-layout' : '')}>
       <main className="apply-content">
         {showProgress && <div className="form-progress">
-          <div className="progress-caption"><span>{t('step')} {cursor} / {sequence.length - 1}</span><span>{Math.round(cursor / (sequence.length - 1) * 100)}%</span></div>
+          <div className="progress-caption">{t('step')} {cursor} / {sequence.length - 1}</div>
           <progress value={cursor} max={sequence.length - 1} aria-label={t('step')} />
         </div>}
-        <motion.div key={outcome ?? active} initial={reduced ? false : { opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
+        <motion.div key={outcome ?? active} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
           {done ? <span className="done-icon"><DoneIcon size={28} aria-hidden /></span>
-            : <p className="apply-eyebrow">{t('eyebrow')}{year ? <><span aria-hidden> / </span>{year}</> : ''}</p>}
+            : isHero && <p className="apply-eyebrow">{t('eyebrow')}{year ? <><span aria-hidden> · </span>{year}</> : ''}</p>}
           <h1 ref={heading} tabIndex={-1}>{title}</h1>
           {description && <p className="apply-description">{description}</p>}
           {done ? <div className="completion">
@@ -343,16 +359,13 @@ export function FormExperience({ config, year, siteKey = '', challenge = '', rec
               }}><ArrowLeft size={17} aria-hidden />{t('back')}</button>}
               <button className="button primary" type="submit" disabled={pending || preview?.navigation === false || (active === 'review' && Boolean(challenge) && !proof && !proofFailed)}>
                 {pending ? t('pending') : active === 'welcome' ? t('start') : active === 'review' ? t('submit') : (question?.button && say(question.button, language)) || t('next')}
-                {!pending && <ArrowRight size={18} aria-hidden />}
+                {!pending && active === 'welcome' && <ArrowRight size={18} aria-hidden />}
               </button>
             </div>
           </form>}
         </motion.div>
       </main>
-      {isHero && !done && <div className="festival-image" aria-hidden="true">
-        <img src={festival} alt="" width="800" height="1200" fetchPriority="high" />
-        <span className="festival-year"><ArrowDownRight size={17} />{year || t('brand')}</span>
-      </div>}
+      {isHero && !done && <FestivalPhoto language={language} />}
     </div>
   </div>;
 }
@@ -379,12 +392,12 @@ export default function PublicForm() {
     return () => { cancelled = true; };
   }, [request]);
   if (!session) return <div className="apply-shell">
-    <header className="apply-header"><Brand /><LanguageSelect language={language} onChange={setLanguage} label={say(example.copy.language, language)} /></header>
-    <div className="apply-body hero-layout"><main className="apply-content" lang={language}>
+    <FormHeader language={language} onChange={setLanguage} label={say(example.copy.language, language)} />
+    <div className="apply-frame apply-body hero-layout"><main className="apply-content" lang={language}>
       <p className="apply-eyebrow">{say(example.copy.eyebrow, language)}</p><h1>{say(example.copy.welcomeTitle, language)}</h1>
       <p className="apply-description" role="status">{say(example.copy[loadingError ? 'loadError' : 'loading'], language)}</p>
       {loadingError && <button className="button primary" onClick={() => retry(value => value + 1)}>{say(example.copy.retry, language)}</button>}
-    </main><div className="festival-image" aria-hidden="true"><img src={festival} alt="" width="800" height="1200" /></div></div>
+    </main><FestivalPhoto language={language} /></div>
   </div>;
   if ('closed' in session) return <FormExperience config={session.config ?? example} closed initialLanguage={language} onLanguageChange={setLanguage} />;
   return <FormExperience config={session.config} year={session.year} siteKey={session.siteKey} challenge={session.challenge} receipt={session.receipt} initialLanguage={language} onLanguageChange={setLanguage}
