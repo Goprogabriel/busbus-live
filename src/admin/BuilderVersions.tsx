@@ -45,35 +45,42 @@ export function NewYearDialog({ year, seasons, versions, live, create, close }: 
 export function LiveFormDialog({ seasons, releases, live, site, selectedYear, refresh, close }: {
   seasons: Season[]; releases: Version[]; live?: Version; site: Site; selectedYear: number; refresh: () => void; close: () => void;
 }) {
+  // One form per year: the latest release of each year is that year's form.
+  const latest = new Map<number, Version>();
+  for (const version of [...releases].sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!))) {
+    if (!latest.has(version.season_year)) latest.set(version.season_year, version);
+  }
+  const forms = [...latest.values()].sort((a, b) => b.season_year - a.season_year);
   const eligible = (version: Version) => seasons.some(season => season.year === version.season_year && season.starts_on);
-  const ordered = [...releases].sort((a, b) => b.season_year - a.season_year || Date.parse(b.published_at!) - Date.parse(a.published_at!));
-  const suggested = ordered.find(version => version.season_year === selectedYear && eligible(version));
-  const [selected, setSelected] = useState(suggested?.id ?? live?.id ?? '');
-  const target = ordered.find(item => item.id === selected);
+  const liveYear = live?.season_year;
+  const isCurrent = (version: Version) => version.id === live?.id;
+  const [selected, setSelected] = useState(String((forms.find(item => item.season_year === selectedYear && eligible(item)) ?? live ?? forms[0])?.season_year ?? ''));
+  const target = forms.find(item => String(item.season_year) === selected);
   const action = useAction(refresh);
-  const missingDates = ordered.some(item => !eligible(item));
-  return <Dialog title="Vælg liveformular" close={close}>
-    <p>{live ? 'Forsiden viser lige nu formularen for ' + live.season_year + '.' : 'Der er endnu ingen formular på forsiden.'}</p>
-    {ordered.length ? <form className="admin-form" onSubmit={event => {
+  return <Dialog title="Vælg år på forsiden" close={close}>
+    <p>{live ? 'Forsiden viser lige nu formularen for ' + liveYear + '.' : 'Der er endnu ingen formular på forsiden.'} Nye ansøgere ser altid den seneste udgivelse af det valgte års formular.</p>
+    {forms.length ? <form className="admin-form" onSubmit={event => {
       event.preventDefault();
-      if (!target || target.id === live?.id || !eligible(target)) return;
+      if (!target || isCurrent(target) || !eligible(target)) return;
       void action.run(async () => {
         unwrap(await db.rpc('busbuds_publish', { version_id: target.id, expected_revision: target.revision, go_live: true }));
         close();
       });
     }}>
-      <label>Udgivet formular<select value={selected} onChange={event => setSelected(event.target.value)}>
-        <option value="">Vælg en formular</option>
-        {ordered.map(item => <option key={item.id} value={item.id} disabled={!eligible(item)}>
-          {item.season_year} · {date(item.published_at!)}{item.id === live?.id ? ' · På forsiden' : ''}{eligible(item) ? '' : ' · Mangler festivaldato'}
-        </option>)}
-      </select></label>
-      {missingDates && <a className="text-link" href="#/admin/settings" onClick={close}>Sæt festivaldato under Indstillinger</a>}
-      {site.accepting && target && target.id !== live?.id && <p className="muted">Nye ansøgere ser den valgte formular, så snart du skifter.</p>}
+      <fieldset className="year-choices"><legend className="sr-only">Festivalår</legend>
+        {forms.map(item => <label key={item.id} className={'year-choice' + (eligible(item) ? '' : ' is-disabled')}>
+          <input type="radio" name="live-year" value={item.season_year} checked={selected === String(item.season_year)} disabled={!eligible(item)}
+            onChange={() => setSelected(String(item.season_year))} />
+          <span><strong>{item.season_year}</strong><small>{eligible(item) ? 'Udgivet ' + date(item.published_at!) : 'Mangler festivalens første dag'}</small></span>
+          {isCurrent(item) ? <span className="badge badge-good">På forsiden</span> : item.season_year === liveYear && <span className="badge badge-warm">Nyere udgivelse</span>}
+        </label>)}
+      </fieldset>
+      {forms.some(item => !eligible(item)) && <a className="text-link" href="#/admin/settings" onClick={close}>Sæt festivaldato under Indstillinger</a>}
+      {site.accepting && target && !isCurrent(target) && <p className="muted">Nye ansøgere ser den valgte formular, så snart du skifter.</p>}
       {action.feedback()}
-      <button className="button primary" disabled={!target || selected === live?.id || !eligible(target) || action.busy}>
+      <button className="button primary" disabled={!target || isCurrent(target) || !eligible(target) || action.busy}>
         <Globe size={17} aria-hidden />Vis på forsiden
       </button>
-    </form> : <p>Udgiv først en kladde, så den kan vælges her.</p>}
+    </form> : <p>Udgiv først en formular, så den kan vælges her.</p>}
   </Dialog>;
 }

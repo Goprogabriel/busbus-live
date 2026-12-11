@@ -1,5 +1,6 @@
 import { ChevronDown, GitBranch, Plus, Trash2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Dropdown } from '../Dropdown';
 import {
   bilingual, isBoolean, isChoice, isInfo, isNumeric, operators, roles, say, types,
   type Completion, type Condition, type Copy, type CopyKey, type FieldType, type FormConfig, type Language, type Step, type Value,
@@ -180,13 +181,13 @@ export function QuestionCanvas({ step, number, config, dependents, language, onC
   </div>;
 }
 
-export function LogicSummary({ step, dependents, all, onSelect }: { step: Step; dependents: Step[]; all: Step[]; onSelect: (id: string) => void }) {
+export function LogicSummary({ step, dependents, all, onSelect, hideDependents }: { step: Step; dependents: Step[]; all: Step[]; onSelect: (id: string) => void; hideDependents?: boolean }) {
   return <div className="logic-summary">
-    {step.conditions.length ? <p><strong>Vises kun når</strong>{step.conditions.map((rule, index) => {
+    {step.conditions.length ? <p><strong>Vises kun, hvis</strong>{step.conditions.map((rule, index) => {
       const text = describeRule(rule, all);
-      return <span key={index}>{index > 0 && (step.mode === 'and' ? ' og ' : ' eller ')}“{text.name}” {text.verb} {text.value}</span>;
-    })}</p> : <p><strong>Vises for alle</strong>Tilføj en regel nedenfor, hvis trinnet kun skal vises efter bestemte svar.</p>}
-    {dependents.length > 0 && <div><strong>Svaret styrer</strong>
+      return <span key={index}>{index > 0 && (step.mode === 'and' ? ' og ' : ' eller ')}svaret på “{text.name}” {text.verb} <b>{text.value}</b></span>;
+    })}</p> : <p><strong>Vises for alle</strong>Alle ansøgere ser dette trin. Tilføj en betingelse, hvis det kun skal vises efter et bestemt svar.</p>}
+    {!hideDependents && dependents.length > 0 && <div><strong>Andre trin, der afhænger af svaret</strong>
       <ul>{dependents.map(item => <li key={item.id}><button type="button" className="text-link" onClick={() => onSelect(item.id)}>{item.title.da || typeNames[item.type]}</button></li>)}</ul>
     </div>}
   </div>;
@@ -202,13 +203,13 @@ export function QuestionLogic({ step, dependencies, onChange }: Omit<StepEditorP
         <option value="and">Alle regler passer</option><option value="or">Mindst én regel passer</option>
       </select></label>}
       {step.conditions.map((rule, index) => <div className="rule-edit" key={index}>
-        <label>Tidligere spørgsmål<select value={rule.source} onChange={event => setRule(index, { source: event.target.value, value: undefined })}>
+        <label>Hvis svaret på<select aria-label="Tidligere spørgsmål" value={rule.source} onChange={event => setRule(index, { source: event.target.value, value: undefined })}>
           {dependencies.map(source => <option key={source.id} value={source.id}>{source.title.da || source.id}</option>)}
         </select></label>
-        <label>Svaret<select value={rule.op} onChange={event => setRule(index, { op: event.target.value as Condition['op'] })}>
+        <label>Betingelse<select aria-label="Svaret" value={rule.op} onChange={event => setRule(index, { op: event.target.value as Condition['op'] })}>
           {operators.map((operator, position) => <option key={operator} value={operator}>{operatorNames[position]}</option>)}
         </select></label>
-        {!['empty', 'not_empty'].includes(rule.op) && <label>Svarværdi<RuleValue source={dependencies.find(source => source.id === rule.source)}
+        {!['empty', 'not_empty'].includes(rule.op) && <label>Svar<RuleValue source={dependencies.find(source => source.id === rule.source)}
           value={rule.value} change={value => setRule(index, { value })} /></label>}
         <button className="button danger small" onClick={() => onChange({ conditions: step.conditions.filter((_, position) => index !== position) })}>
           <Trash2 size={14} aria-hidden />Fjern regel
@@ -216,6 +217,7 @@ export function QuestionLogic({ step, dependencies, onChange }: Omit<StepEditorP
       </div>)}
       <button className="button secondary small" disabled={!dependencies.length} onClick={() =>
         onChange({ conditions: [...step.conditions, { source: dependencies[0].id, op: 'not_empty' }] })}><Plus size={14} aria-hidden />Tilføj regel</button>
+      {step.conditions.length > 0 && <p className="logic-hint">Reglen læses: vis trinnet, hvis svaret på det tidligere spørgsmål {step.conditions.length > 1 ? (step.mode === 'and' ? 'opfylder alle reglerne' : 'opfylder mindst én regel') : 'passer'}. Ellers springes det over.</p>}
     </section>
   );
 }
@@ -266,4 +268,43 @@ export function QuestionSettings({ step, language, onChange, contact }: StepEdit
       </>}
     </Section>
   </>;
+}
+
+/** "If they answer X, show Y": edits the rules on later steps from the question whose answer decides. */
+export function AnswerPaths({ step, later, config, onChangeStep, onSelect }: {
+  step: Step; later: Step[]; config: FormConfig; onChangeStep: (id: string, patch: Partial<Step>) => void; onSelect: (id: string) => void;
+}) {
+  const answers: { value: Value; label: string }[] = step.type === 'yesno'
+    ? [{ value: true, label: config.copy.yes.da || 'Ja' }, { value: false, label: config.copy.no.da || 'Nej' }]
+    : isChoice(step.type) ? step.options.map((option, index) => ({ value: option.id, label: option.label.da || 'Svarmulighed ' + (index + 1) })) : [];
+  if (!answers.length) return null;
+  const op: Condition['op'] = step.type === 'multiple' ? 'includes' : 'eq';
+  const opens = (rule: Condition, value: Value) => rule.source === step.id && rule.value === value && (rule.op === 'eq' || rule.op === 'includes');
+  const name = (item: Step) => item.title.da || typeNames[item.type];
+  const following = later.find(item => !item.conditions.length);
+  return <div className="answer-paths">
+    {answers.map(answer => {
+      const targets = later.filter(item => item.conditions.some(rule => opens(rule, answer.value)));
+      const free = later.filter(item => !targets.includes(item));
+      return <div className="answer-path" key={String(answer.value)}>
+        <p className="answer-path-head"><span>Hvis de svarer</span><strong>{answer.label}</strong></p>
+        <div className="answer-path-body">
+          {targets.length ? <ul>{targets.map(target => <li key={target.id}>
+            <span>Vis</span><button type="button" className="text-link" onClick={() => onSelect(target.id)}>{name(target)}</button>
+            <button type="button" className="icon-btn" aria-label={'Vis ikke “' + name(target) + '” ved svaret ' + answer.label}
+              onClick={() => onChangeStep(target.id, { conditions: target.conditions.filter(rule => !opens(rule, answer.value)) })}><X size={14} /></button>
+          </li>)}</ul> : <p className="answer-path-default">Fortsætter til {following ? '“' + name(following) + '”' : 'kontaktoplysninger'}</p>}
+          {free.length > 0 && <Dropdown className="answer-path-add" label={'Vis et trin, når svaret er ' + answer.label} placeholder="+ Vis et bestemt trin" value=""
+            options={free.map(item => ({ value: item.id, label: name(item), hint: item.conditions.length ? 'Har allerede andre betingelser' : undefined }))}
+            onChange={id => {
+              const target = later.find(item => item.id === id);
+              if (!target) return;
+              const sameSource = target.conditions.some(rule => rule.source === step.id);
+              onChangeStep(id, { conditions: [...target.conditions, { source: step.id, op, value: answer.value }], mode: sameSource ? 'or' : target.mode });
+            }} />}
+        </div>
+      </div>;
+    })}
+    <p className="logic-hint">Et trin, du vælger her, vises kun for dem, der giver det svar. Alle andre springer det over.</p>
+  </div>;
 }

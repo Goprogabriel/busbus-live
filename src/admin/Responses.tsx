@@ -1,6 +1,7 @@
 import { db } from './db';
 import { useMemo, useState } from 'react';
-import { ArrowRight, GitBranch } from 'lucide-react';
+import { ArrowRight, Download, GitBranch } from 'lucide-react';
+import { downloadAnswers } from './exportAnswers';
 import { displayValue } from '../PublicForm';
 import { date, statusLabel, statuses, unwrap, type Application, type Version } from '../api';
 import { isBoolean, isChoice, isInfo, isNumeric, say, type Step } from '../../supabase/functions/_shared/form.ts';
@@ -127,7 +128,12 @@ export default function Responses({ year, versions, revision }: { year: number; 
           <div><span>Ansøgninger</span><strong>{applications.length.toLocaleString('da-DK')}</strong></div>
           <div><span>Spørgsmål</span><strong>{questions.length}</strong></div>
           <div><span>Seneste svar</span><strong>{applications[0] ? date(applications[0].created_at) : '—'}</strong></div>
-          <a className="button secondary" href="#/admin/applications">Se alle ansøgninger <ArrowRight size={16} aria-hidden /></a>
+          <div className="answer-overview-actions">
+            <button type="button" className="button secondary" disabled={!applications.length}
+              onClick={() => downloadAnswers('busbuds-svar-' + year + (status ? '-' + status : '') + '.csv', applications, versions, year)}>
+              <Download size={16} aria-hidden />Download alle svar (CSV)</button>
+            <a className="button secondary" href="#/admin/applications">Se ansøgninger <ArrowRight size={16} aria-hidden /></a>
+          </div>
         </div>
         <div className="answer-grid">{questions.map((step, index) => <Summary key={step.id} step={step} position={index + 1}
           versions={versions} applications={applications} all={questions} />)}</div>

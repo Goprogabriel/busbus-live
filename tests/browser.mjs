@@ -28,6 +28,15 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const origin = 'http://127.0.0.1:' + server.address().port + root;
 const browser = await chromium.launch({ headless: true });
+const englishMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+async function pickBirthDate(page, title, iso) {
+  const group = page.getByRole('group', { name: title });
+  const [year, month, day] = iso.split('-');
+  for (const [label, value] of [['Year', year], ['Month', englishMonths[Number(month) - 1]], ['Day', String(Number(day))]]) {
+    await group.getByRole('combobox', { name: label }).click();
+    await page.getByRole('option', { name: value, exact: true }).click();
+  }
+}
 const folder = process.env.BUSBUDS_SCREENSHOTS;
 if (folder) await mkdir(folder, { recursive: true });
 
@@ -36,10 +45,20 @@ async function screenshot(page, name) {
 }
 const viewport = [{ width: 1440, height: 900, tag: 'desktop' }, { width: 390, height: 844, tag: 'mobile' }];
 
+const sectionOf = { Ansøgninger: 'Ansøgere', Svar: 'Ansøgere', Grupper: 'Ansøgere', Ventelister: 'Ansøgere', Opbygning: 'Formular', Kvitteringer: 'Formular' };
 async function openAdminPage(page, name, mobile) {
-  if (mobile) await page.getByRole('button', { name: 'Åbn navigation' }).click();
-  else await page.locator('.admin-header').hover();
-  await page.getByRole('navigation', { name: 'Administration' }).getByRole('link', { name, exact: true }).click();
+  if (mobile) {
+    await page.evaluate(() => window.scrollBy(0, -160));
+    await page.locator('.admin-shell:not(.header-hidden)').waitFor();
+    await page.getByRole('button', { name: 'Åbn navigation' }).click();
+    await page.getByRole('dialog', { name: 'Busbuds' }).getByRole('link', { name, exact: true }).click();
+  } else {
+    const section = sectionOf[name];
+    await page.mouse.move(300, 4);
+    await page.locator('.admin-shell:not(.header-hidden)').waitFor();
+    await page.getByRole('navigation', { name: 'Administration' }).getByRole('link', { name: section ?? name, exact: true }).click();
+    if (section) await page.getByRole('navigation', { name: 'Undersider' }).getByRole('link', { name, exact: true }).click();
+  }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 }
 
@@ -71,7 +90,11 @@ try {
     await page.getByRole('button', { name: 'Start application' }).click();
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('alert').getByText('Complete this field to continue.').waitFor();
-    await page.getByLabel('What is your date of birth?').fill('2009-06-27');
+    await page.getByRole('group', { name: 'What is your date of birth?' }).getByRole('combobox', { name: 'Month' }).click();
+    await page.getByRole('option', { name: 'June', exact: true }).waitFor();
+    await screenshot(page, tag + '-birthdate');
+    await page.keyboard.press('Escape');
+    await pickBirthDate(page, 'What is your date of birth?', '2009-06-27');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('radio', { name: 'Yes', exact: true }).locator('..').click();
     await page.getByRole('textbox', { name: 'What is your group called?' }).fill('Fictional group');
@@ -86,7 +109,7 @@ try {
     await page.getByRole('heading', { name: 'Review your application' }).waitFor();
     assert.equal(await page.getByText('Fictional group').count(), 0);
     await page.getByRole('button', { name: 'Edit answer · What is your date of birth?' }).click();
-    await page.getByLabel('What is your date of birth?').fill('2010-06-26');
+    await pickBirthDate(page, 'What is your date of birth?', '2010-06-26');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('checkbox', { name: 'I have read how my information is used.' }).check();
     await page.getByRole('button', { name: 'Submit application' }).click();
@@ -160,6 +183,13 @@ try {
           daily: [0, 0, 1, 0, 4, 0, 2, 0, 1, 3, 0, 5, 0, 2].map((count, index) => ({ day: '2026-12-' + String(index + 1).padStart(2, '0'), count })),
           recent: [application, { ...application, id: group.id, full_name: 'Eksempel Frivillig', age: 17, status: 'waitlisted' }],
         } });
+        case 'busbuds_edit_application': {
+          const edit = route.request().postDataJSON();
+          assert.equal(edit.target_id, application.id);
+          assert.equal(edit.expected_updated_at, application.updated_at);
+          Object.assign(application, { full_name: edit.new_name, email: edit.new_email, answers: edit.new_answers, updated_at: '2026-12-11T10:00:00Z' });
+          return route.fulfill({ ...opts, json: application.updated_at });
+        }
         case 'busbuds_search':
           searchRequest = route.request().postDataJSON();
           return route.fulfill({ ...opts, json: { total: 1, rows: [application] } });
@@ -170,7 +200,7 @@ try {
           return route.fulfill({ ...opts, status: 204 });
         case 'busbuds_notes':
           if (route.request().method() === 'POST') {
-            notes.push({ id: 1, body: route.request().postDataJSON().body, created_at: application.created_at });
+            notes.push({ id: notes.length + 1, body: route.request().postDataJSON().body, created_at: application.created_at });
             return route.fulfill({ ...opts, status: 201 });
           }
           return route.fulfill({ ...opts, json: notes });
@@ -230,7 +260,7 @@ try {
     await page.getByLabel('E-mail').fill(identity.email);
     await page.getByLabel('Adgangskode').fill('fixture-password');
     await page.getByRole('button', { name: 'Log ind', exact: true }).click();
-    await page.getByRole('heading', { name: /^Formularbygger/ }).waitFor();
+    await page.getByRole('heading', { name: /^Formularen for/ }).waitFor();
     await screenshot(page, tag + '-builder-steps');
     if (tag === 'desktop') {
       const first = page.locator('.flow-item').filter({ hasText: 'Hvornår er du født?' });
@@ -265,7 +295,7 @@ try {
     await page.getByRole('button', { name: 'Hele formularen', exact: true }).click();
     await page.getByRole('button', { name: 'Start application', exact: true }).click();
     if (tag === 'desktop') await page.getByRole('radio', { name: 'No', exact: true }).locator('..').click();
-    await page.getByLabel('What is your date of birth?').waitFor();
+    await page.getByRole('group', { name: 'What is your date of birth?' }).waitFor();
     await page.getByLabel('Skærm').selectOption('phone');
     await screenshot(page, tag + '-builder-preview');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -334,6 +364,8 @@ try {
     assert.ok(!version.config.steps.some(step => step.title.da === 'Kopi der slettes'));
     if (tag === 'mobile') {
       const menu = page.getByRole('button', { name: 'Åbn navigation' });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator('.admin-shell:not(.header-hidden)').waitFor();
       await menu.click();
       await page.getByRole('dialog', { name: 'Busbuds' }).waitFor();
       await screenshot(page, tag + '-navigation');
@@ -391,6 +423,15 @@ try {
     await table.getByRole('link', { name: application.full_name, exact: true }).click();
     await page.getByRole('heading', { name: 'Indsendte svar' }).waitFor();
     await screenshot(page, tag + '-applicant');
+    await page.getByRole('button', { name: 'Ret svar' }).click();
+    await page.getByLabel('Navn', { exact: true }).fill('Eksempel Rettet');
+    await page.locator('.answer-editor').getByRole('textbox', { name: 'Fortæl lidt om din erfaring' }).fill('Fire år på campingområdet.');
+    await screenshot(page, tag + '-applicant-edit');
+    await page.getByRole('button', { name: 'Gem ændringer' }).click();
+    await page.getByRole('heading', { name: 'Indsendte svar' }).waitFor();
+    assert.equal(application.full_name, 'Eksempel Rettet');
+    assert.equal(application.answers['experience-details'], 'Fire år på campingområdet.');
+    assert.match(notes.at(-1).body, /^Rettet manuelt: navn, “Fortæl lidt om din erfaring”/);
     await page.getByLabel('Ansøgningsstatus').selectOption('review');
     await page.getByText('Status er opdateret.').waitFor();
     assert.equal(application.status, 'review');
@@ -400,14 +441,14 @@ try {
     await page.getByText('Kontaktet om vagter', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Historik' }).click();
     await page.getByRole('heading', { name: 'Statushistorik' }).waitFor();
-    await openAdminPage(page, 'Formularbygger', tag === 'mobile');
+    await openAdminPage(page, 'Opbygning', tag === 'mobile');
     await page.getByRole('button', { name: 'Udgiv kladde', exact: true }).click();
     const publishDialog = page.getByRole('dialog', { name: /^Udgiv kladde for/ });
     await publishDialog.getByRole('button', { name: 'Bekræft udgivelse' }).click();
-    await page.getByRole('button', { name: 'Udgivet udgave' }).and(page.locator('[aria-pressed="true"]')).waitFor();
+    await page.getByRole('button', { name: 'Udgivet version' }).and(page.locator('[aria-pressed="true"]')).waitFor();
     assert.equal(liveVersion, null);
-    const selectLive = page.getByRole('button', { name: 'Vælg liveformular' });
-    const liveDialog = page.getByRole('dialog', { name: 'Vælg liveformular' });
+    const selectLive = page.getByRole('button', { name: 'Skift år på forsiden' });
+    const liveDialog = page.getByRole('dialog', { name: 'Vælg år på forsiden' });
     await selectLive.click();
     await liveDialog.getByRole('button', { name: 'Vis på forsiden' }).click();
     await page.getByRole('heading', { name: 'Forsiden viser formularen for 2027' }).waitFor();
@@ -422,11 +463,11 @@ try {
     assert.equal(await yearDialog.getByLabel('Kopiér fra').inputValue(), version.id);
     await yearDialog.getByLabel('Festivalens første dag (valgfri)').fill('2028-07-01');
     await yearDialog.getByRole('button', { name: 'Åbn kladde' }).click();
-    await page.getByRole('heading', { name: 'Formularbygger 2028' }).waitFor();
-    assert.equal(await page.getByLabel('Festivalår', { exact: true }).inputValue(), '2028');
+    await page.getByRole('heading', { name: 'Formularen for 2028' }).waitFor();
+    await page.getByRole('button', { name: 'Festivalår 2028' }).waitFor();
     await page.getByRole('button', { name: 'Velkomst', exact: true }).click();
     await welcomeTitle.fill('Velkommen til 2028');
-    await page.getByRole('button', { name: 'Udgivet udgave' }).click();
+    await page.getByRole('button', { name: 'Udgivet version' }).click();
     await page.getByText('Ingen udgivet formular for 2028').waitFor();
     await page.getByRole('button', { name: 'Gå til kladden' }).click();
     assert.equal(await welcomeTitle.inputValue(), 'Velkommen til 2028');
@@ -443,7 +484,7 @@ try {
     await page.getByText('Alle ændringer er gemt', { exact: true }).waitFor();
     assert.equal(draftCreates, 1);
     await page.reload();
-    await page.getByRole('heading', { name: 'Formularbygger 2028' }).waitFor();
+    await page.getByRole('heading', { name: 'Formularen for 2028' }).waitFor();
     await page.getByRole('button', { name: 'Velkomst', exact: true }).click();
     assert.equal(await welcomeTitle.inputValue(), 'Velkommen til 2028');
     await page.getByRole('button', { name: 'Udgiv kladde' }).click();
@@ -456,7 +497,13 @@ try {
     await page.getByRole('heading', { name: 'Forsiden viser formularen for 2028' }).waitFor();
     assert.equal(liveVersion, newDraftId);
     assert.deepEqual(publishRequests.map(item => item.go_live), [false, true, false, true]);
-    await page.getByLabel('Festivalår', { exact: true }).selectOption('2027');
+    await page.evaluate(() => window.scrollBy(0, -160));
+    await page.locator('.admin-shell:not(.header-hidden)').waitFor();
+    await page.getByRole('button', { name: 'Festivalår 2028' }).click();
+    await page.getByRole('menuitemradio', { name: /^2027/ }).waitFor();
+    await screenshot(page, tag + '-year-menu');
+    await page.getByRole('menuitemradio', { name: /^2027/ }).click();
+    await page.getByRole('button', { name: 'Festivalår 2027' }).waitFor();
     await openAdminPage(page, 'Ventelister', tag === 'mobile');
     await page.getByRole('heading', { name: 'Forsiden er lukket for ansøgninger' }).waitFor();
     await screenshot(page, tag + '-waiting');

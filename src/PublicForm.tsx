@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, BusFront, Check, ChevronDown, Clock3, Heart, Pen
 import { motion, useReducedMotion } from 'motion/react';
 import { ApplyError, calendarDate, startApplication, submitApplication, type PublicSession, type Submission } from './api';
 import { example } from './example';
+import { Dropdown } from './Dropdown';
 import orangeStage from './assets/orange-stage.webp';
 import { copenhagenDate, fieldError, isCalendarDate, isInfo, isNumeric, resolve, safeLink, say, type Answers, type FormConfig, type Language, type Outcome, type Step, type Value } from '../supabase/functions/_shared/form.ts';
 
@@ -45,7 +46,7 @@ export function displayValue(step: Step, value: Value, config: FormConfig, langu
   return typeof value === 'string' ? option(value) : String(value);
 }
 
-function Field({ step, value, config, language, onChange, error, festivalDate, compact = false }: {
+export function Field({ step, value, config, language, onChange, error, festivalDate, compact = false }: {
   step: Step; value?: Value; config: FormConfig; language: Language; onChange: (value: Value) => void;
   error?: string; festivalDate?: string; compact?: boolean;
 }) {
@@ -85,10 +86,9 @@ function Field({ step, value, config, language, onChange, error, festivalDate, c
       break;
     }
     case 'select':
-      control = <select {...inputProps} value={typeof value === 'string' ? value : ''} onChange={event => onChange(event.target.value)}>
-        <option value="">{placeholder || t('choose')}</option>
-        {step.options.map(option => <option key={option.id} value={option.id}>{say(option.label, language)}</option>)}
-      </select>;
+      control = <Dropdown id={id} label={title} describedBy={descriptionId} invalid={Boolean(error)} placeholder={placeholder || t('choose')}
+        value={typeof value === 'string' ? value : ''} onChange={onChange}
+        options={step.options.map(option => ({ value: option.id, label: say(option.label, language) }))} />;
       break;
     case 'search':
       control = <SearchChoice key={step.id + language} step={step} value={value} inputProps={inputProps} language={language} placeholder={placeholder || t('choose')} onChange={onChange} />;
@@ -107,9 +107,8 @@ function Field({ step, value, config, language, onChange, error, festivalDate, c
       break;
     case 'birthdate': {
       const today = copenhagenDate();
-      control = <input {...inputProps} type="date" autoComplete="bday" min="1900-01-01"
-        max={festivalDate && festivalDate < today ? festivalDate : today} value={typeof value === 'string' ? value : ''}
-        onChange={event => onChange(event.target.value)} />;
+      control = <BirthDate key={step.id} id={id} title={title} language={language} describedBy={descriptionId} invalid={Boolean(error)}
+        latest={festivalDate && festivalDate < today ? festivalDate : today} value={typeof value === 'string' ? value : ''} onChange={onChange} />;
       break;
     }
     case 'long':
@@ -130,6 +129,39 @@ function Field({ step, value, config, language, onChange, error, festivalDate, c
     {compact && say(step.description, language) && <p className="field-help">{say(step.description, language)}</p>}
     {control}
     {(help || error) && <div id={descriptionId}>{help && <p className="field-help">{help}</p>}{error && <p role="alert" className="field-error">{error}</p>}</div>}
+  </div>;
+}
+
+const monthNames: Record<Language, string[]> = {
+  da: ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'],
+  en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+};
+
+/** Day, month and year as three lists: quicker than a calendar for a birthday decades back. */
+export function BirthDate({ id, title, value, latest, language, onChange, invalid, describedBy }: {
+  id: string; title: string; value: string; latest: string; language: Language; onChange: (value: string) => void; invalid?: boolean; describedBy?: string;
+}) {
+  const [parts, setParts] = useState(() => {
+    const [year = '', month = '', day = ''] = isCalendarDate(value) ? value.split('-') : [];
+    return { day, month, year };
+  });
+  const lastYear = Number(latest.slice(0, 4));
+  const days = parts.year && parts.month ? new Date(Date.UTC(Number(parts.year), Number(parts.month), 0)).getUTCDate() : 31;
+  const words = language === 'da' ? { day: 'Dag', month: 'Måned', year: 'År' } : { day: 'Day', month: 'Month', year: 'Year' };
+  function update(next: typeof parts) {
+    if (next.day && Number(next.day) > (next.year && next.month ? new Date(Date.UTC(Number(next.year), Number(next.month), 0)).getUTCDate() : 31)) next = { ...next, day: '' };
+    setParts(next);
+    const full = next.day && next.month && next.year ? next.year + '-' + next.month + '-' + next.day : '';
+    if (full !== value) onChange(full);
+  }
+  const pad = (number: number) => String(number).padStart(2, '0');
+  return <div className="birth-date" role="group" aria-label={title} aria-describedby={describedBy}>
+    <Dropdown id={id} label={words.day} placeholder={words.day} invalid={invalid} value={parts.day} onChange={day => update({ ...parts, day })}
+      options={Array.from({ length: days }, (_, index) => ({ value: pad(index + 1), label: String(index + 1) }))} />
+    <Dropdown label={words.month} placeholder={words.month} invalid={invalid} value={parts.month} onChange={month => update({ ...parts, month })}
+      options={monthNames[language].map((name, index) => ({ value: pad(index + 1), label: name }))} />
+    <Dropdown label={words.year} placeholder={words.year} invalid={invalid} value={parts.year} onChange={year => update({ ...parts, year })}
+      options={Array.from({ length: lastYear - 1900 + 1 }, (_, index) => String(lastYear - index)).map(year => ({ value: year, label: year }))} />
   </div>;
 }
 

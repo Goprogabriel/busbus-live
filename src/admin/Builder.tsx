@@ -8,7 +8,7 @@ import {
   bilingual, configIssues, isChoice, isInfo, makeStep, operators, outcomes, say, withBirthDates,
   type FieldType, type FormConfig, type Language, type Outcome, type Step,
 } from '../../supabase/functions/_shared/form.ts';
-import { CompletionFields, CopyFields, LogicSummary, QuestionCanvas, QuestionLogic, QuestionSettings, operatorNames, typeNames } from './BuilderFields';
+import { AnswerPaths, CompletionFields, CopyFields, LogicSummary, QuestionCanvas, QuestionLogic, QuestionSettings, operatorNames, typeNames } from './BuilderFields';
 import { FlowMap } from './BuilderFlow';
 import { ContentPicker, StepTypeIcon } from './BuilderPicker';
 import { LiveFormDialog, NewYearDialog } from './BuilderVersions';
@@ -26,10 +26,10 @@ const fixedSteps = {
 type NewYear = { year: number; config: FormConfig; startsOn: string };
 type DraftRecord = Pick<Version, 'id' | 'revision'>;
 
-export function Builder({ versions, site, season, seasons, mode, refresh, selectYear, onDirty, onTemporaryYear }: {
+export function Builder({ versions, site, season, seasons, mode, refresh, selectYear, onDirty, onTemporaryYear, newYearRequest, onNewYearHandled }: {
   versions: Version[]; site: Site; season: number; seasons: Season[]; mode: 'builder' | 'completion';
   refresh: () => void; selectYear: (year: number) => void; onDirty: (dirty: boolean) => void;
-  onTemporaryYear: (year?: number) => void;
+  onTemporaryYear: (year?: number) => void; newYearRequest?: boolean; onNewYearHandled?: () => void;
 }) {
   const [plan, setPlan] = useState<NewYear>();
   const [view, setView] = useState<'draft' | 'published'>('draft');
@@ -58,6 +58,11 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
     onDirty(draftChanged || Boolean(plan));
   }, [draftChanged, plan, onDirty]);
   useEffect(() => () => { onDirty(false); onTemporaryYear(); }, [onDirty, onTemporaryYear]);
+  useEffect(() => {
+    if (!newYearRequest) return;
+    setNewYearOpen(true);
+    onNewYearHandled?.();
+  }, [newYearRequest, onNewYearHandled]);
   useEffect(() => {
     if (plan && season === plan.year && seasonInfo) {
       setPlan(undefined);
@@ -99,22 +104,22 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
 
   return <div className="builder-page">
     <header className="builder-page-heading">
-      <div><h1>{mode === 'builder' ? 'Formularbygger' : 'Kvitteringer'} <span>{year}</span></h1>
-        <p>{mode === 'builder' ? 'Redigér og afprøv kladden for hvert festivalår.' : 'Redigér det, ansøgeren ser efter indsendelse.'}</p></div>
-      {mode === 'builder' && <button className="button primary" onClick={() => setNewYearOpen(true)} disabled={Boolean(releaseId)}>
+      <div><h1>{mode === 'builder' ? 'Formularen for ' + year : 'Kvitteringer ' + year}</h1>
+        <p>{mode === 'builder' ? 'Hvert festivalår har én formular. Du redigerer i en kladde og udgiver, når den er klar.' : 'Det, ansøgeren ser efter indsendelse.'}</p></div>
+      {mode === 'builder' && <button className="button secondary" onClick={() => setNewYearOpen(true)} disabled={Boolean(releaseId)}>
         <Plus size={17} aria-hidden />Nyt festivalår
       </button>}
     </header>
     <section className="panel builder-live-summary" aria-label="Aktiv formular">
       <span className={'status-dot' + (live && site.accepting ? ' is-open' : '')} aria-hidden />
       <div><h2>{live ? 'Forsiden viser formularen for ' + live.season_year : 'Ingen formular på forsiden'}</h2>
-        <p>{live?.published_at ? 'Udgivet ' + date(live.published_at) + ' · ' + (site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger')
-          : 'Vælg en udgivet formular, når den er klar.'}</p></div>
-      <button className="button secondary" onClick={() => setLiveOpen(true)}>Vælg liveformular</button>
+        <p>{live?.published_at ? 'Senest udgivet ' + date(live.published_at) + ' · ' + (site.accepting ? 'Modtager ansøgninger' : 'Lukket for ansøgninger')
+          : 'Udgiv formularen og vælg derefter, hvilket år forsiden viser.'}</p></div>
+      <button className="button secondary" onClick={() => setLiveOpen(true)}>Skift år på forsiden</button>
     </section>
-    <div className="builder-version-tabs" role="group" aria-label="Formularudgave">
+    <div className="builder-version-tabs" role="group" aria-label={'Formularen for ' + year}>
       <button type="button" aria-pressed={activeView === 'draft'} onClick={() => setView('draft')}>Kladde</button>
-      <button type="button" aria-pressed={activeView === 'published'} onClick={() => setView('published')}>Udgivet udgave</button>
+      <button type="button" aria-pressed={activeView === 'published'} onClick={() => setView('published')}>Udgivet version</button>
     </div>
 
     <div hidden={activeView !== 'draft'}>
@@ -124,7 +129,7 @@ export function Builder({ versions, site, season, seasons, mode, refresh, select
     </div>
     {activeView === 'published' && (activeRelease ? <>
       {releases.length > 1 && <details className="builder-history">
-        <summary>Tidligere udgaver</summary>
+        <summary>Tidligere udgivelser af {year}-formularen</summary>
         <label>Vælg udgave<select value={activeRelease.id} onChange={event => setHistoryId(event.target.value)}>
           {releases.map(item => <option key={item.id} value={item.id}>
             {date(item.published_at!)}{item.id === latest?.id ? ' · Nyeste' : ''}{item.id === live?.id ? ' · På forsiden' : ''}
@@ -177,6 +182,7 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
   const sectionName = isContact ? 'contact' : 'steps';
   const dependencies = current ? all.slice(0, all.indexOf(current)).filter(step => !isInfo(step)) : [];
   const dependents = current ? all.filter(step => step.conditions.some(rule => rule.source === current.id)) : [];
+  const paths = Boolean(current && (current.type === 'yesno' || isChoice(current.type)) && all.indexOf(current) < all.length - 1);
   const stepTitle = current ? typeNames[current.type]
     : fixedSteps[selected as keyof typeof fixedSteps] ?? 'Velkomst';
   const missingText = current && (['da', 'en'] as const).filter(lang => !current.title[lang].trim() ||
@@ -211,6 +217,12 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
   function update(patch: Partial<Step>) {
     if (!current) return;
     setConfig({ ...config, [sectionName]: config[sectionName].map(step => step.id === current.id ? { ...step, ...patch } : step) });
+  }
+
+  function updateStep(id: string, patch: Partial<Step>) {
+    if (locked) return;
+    const change = (items: Step[]) => items.map(step => step.id === id ? { ...step, ...patch } : step);
+    setConfig({ ...config, steps: change(config.steps), contact: change(config.contact) });
   }
 
   function arrange(source: string, destination: string) {
@@ -488,10 +500,14 @@ function Editor({ version, initialConfig, year, festivalDate, mode, refresh, onD
               <QuestionSettings step={current} language={language} onChange={update} contact={isContact} />
             </section>
             <section className="settings-block">
-              <h3><GitBranch size={15} aria-hidden />Logik{current.conditions.length > 0 && <span className="logic-count">{current.conditions.length}</span>}</h3>
-              <LogicSummary step={current} dependents={dependents} all={all} onSelect={id => editStep(id)} />
+              <h3><GitBranch size={15} aria-hidden />Hvornår vises trinnet?{current.conditions.length > 0 && <span className="logic-count">{current.conditions.length}</span>}</h3>
+              <LogicSummary step={current} dependents={dependents} all={all} onSelect={id => editStep(id)} hideDependents={paths} />
               <QuestionLogic step={current} dependencies={dependencies} onChange={update} />
             </section>
+            {paths && <section className="settings-block">
+              <h3><Workflow size={15} aria-hidden />Hvad sker der efter svaret?</h3>
+              <AnswerPaths step={current} later={all.slice(all.indexOf(current) + 1)} config={config} onChangeStep={updateStep} onSelect={id => editStep(id)} />
+            </section>}
             {!!missingText?.length && <p className="question-language-note">
               Udfyld teksten på {missingText.map(lang => lang === 'da' ? 'dansk' : 'engelsk').join(' og ')} før udgivelse.
             </p>}

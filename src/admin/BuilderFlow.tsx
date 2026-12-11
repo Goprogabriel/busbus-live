@@ -20,14 +20,21 @@ function blocks(steps: Step[]): Block[] {
   return result;
 }
 
-function Answers({ step, config, all }: { step: Step; config: FormConfig; all: Step[] }) {
-  const opens = (value: Value) => all.some(item => item.conditions.some(rule => rule.source === step.id && rule.value === value && (rule.op === 'eq' || rule.op === 'includes')));
+function Answers({ step, config, all, numberOf }: { step: Step; config: FormConfig; all: Step[]; numberOf: (step: Step) => string }) {
+  const targets = (value: Value) => all.filter(item => item.conditions.some(rule => rule.source === step.id && rule.value === value && (rule.op === 'eq' || rule.op === 'includes')));
   const choices = step.type === 'yesno' ? [{ id: true as Value, label: config.copy.yes.da }, { id: false as Value, label: config.copy.no.da }]
     : isChoice(step.type) ? step.options.map(option => ({ id: option.id as Value, label: option.label.da || '…' })) : [];
   if (!choices.length) return null;
-  return <ul className="fm-answers">{choices.map(choice => <li key={String(choice.id)} className={opens(choice.id) ? 'is-branch' : undefined}>
-    {opens(choice.id) && <GitBranch size={12} aria-hidden />}{choice.label}
-  </li>)}</ul>;
+  const paths = choices.map(choice => ({ ...choice, shows: targets(choice.id) })).filter(choice => choice.shows.length);
+  return <>
+    <ul className="fm-answers">{choices.map(choice => <li key={String(choice.id)} className={targets(choice.id).length ? 'is-branch' : undefined}>
+      {targets(choice.id).length > 0 && <GitBranch size={12} aria-hidden />}{choice.label}
+    </li>)}</ul>
+    {paths.length > 0 && <ul className="fm-paths">{paths.map(path => <li key={String(path.id)}>
+      <span>Hvis <b>{path.label}</b></span><span aria-hidden>→</span>
+      <span>vis {path.shows.map(item => numberOf(item) + ' ' + (item.title.da || typeNames[item.type])).join(', ')}</span>
+    </li>)}<li className="is-else"><span>Ellers</span><span aria-hidden>→</span><span>spring {paths.length === 1 ? 'det' : 'dem'} over</span></li></ul>}
+  </>;
 }
 
 function Node({ id, number, icon, title, meta, selected, onSelect, info, children }: {
@@ -52,7 +59,8 @@ export function FlowMap({ config, selected, onSelect }: { config: FormConfig; se
   const step = (item: Step) => <Node key={item.id} id={item.id} number={number(item)} info={isInfo(item)} icon={<StepTypeIcon type={item.type} size={13} />}
     title={say(item.title, 'da') || (isInfo(item) ? 'Ny informationsside' : 'Nyt spørgsmål')}
     meta={typeNames[item.type] + (!isInfo(item) && item.required ? ' · Skal besvares' : '')}
-    selected={selected === item.id} onSelect={onSelect}><Answers step={item} config={config} all={all} /></Node>;
+    selected={selected === item.id} onSelect={onSelect}><Answers step={item} config={config} all={all}
+      numberOf={target => config.contact.includes(target) ? 'K' + (config.contact.indexOf(target) + 1) : String(number(target))} /></Node>;
   return <div className="flow-map">
     <div className="fm-summary">
       <p><strong>{questions}</strong> spørgsmål<span aria-hidden>·</span><strong>{branchCount}</strong> {branchCount === 1 ? 'forgrening' : 'forgreninger'}<span aria-hidden>·</span><strong>{config.contact.length}</strong> kontaktfelter</p>
@@ -67,11 +75,14 @@ export function FlowMap({ config, selected, onSelect }: { config: FormConfig; se
             <p className="fm-condition"><GitBranch size={14} aria-hidden /><span>
               {block.conditions.map((rule, position) => {
                 const text = describeRule(rule, all, config);
-                return <span key={position}>{position === 0 ? 'Kun hvis ' : block.mode === 'and' ? ' og ' : ' eller '}“{text.name}” {text.verb} <b>{text.value}</b></span>;
+                return <span key={position}>{position === 0 ? 'Hvis svaret på ' : block.mode === 'and' ? ' og svaret på ' : ' eller svaret på '}“{text.name}” {text.verb}{text.value && <> <b>{text.value}</b></>}{position === block.conditions.length - 1 && ':'}</span>;
               })}
             </span></p>
             {block.steps.map(step)}
-            <p className="fm-skip">Alle andre springer {block.steps.length === 1 ? 'trinnet' : 'trinnene'} over</p>
+            <p className="fm-skip">Alle andre springer {block.steps.length === 1 ? 'trinnet' : 'trinnene'} over og fortsætter til {(() => {
+              const next = groups.slice(index + 1).find(item => item.kind === 'step');
+              return next?.kind === 'step' ? '“' + (next.step.title.da || typeNames[next.step.type]) + '”' : 'kontaktoplysninger';
+            })()}</p>
           </div>
         </li>)}
       <li className="fm-row"><Node id="contact" icon={<UserRound size={14} aria-hidden />} title={say(config.copy.contactTitle, 'da')} meta="Kontaktoplysninger"

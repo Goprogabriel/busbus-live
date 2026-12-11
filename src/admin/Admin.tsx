@@ -1,6 +1,6 @@
 import { db } from './db';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDownToLine, ArrowUpRight, BarChart3, ClipboardList, GitBranch, Inbox, LayoutGrid, LogOut, Menu, Settings2, Users } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { Brand } from '../PublicForm';
 import { date, unwrap, type Season, type Site, type Version } from '../api';
@@ -9,20 +9,10 @@ import Applications, { ApplicationDetail } from './Applications';
 import Groups from './Groups';
 import Responses from './Responses';
 import { Builder } from './Builder';
+import { AdminHeader, DrawerNavigation, pages, SubNav, YearMenu, type YearInfo } from './AdminHeader';
 import { Dialog, Empty, Notice, useAction, useQuery } from './ui';
 import './admin.css';
 
-const navigation = [
-  { label: '', items: [{ id: 'overview', name: 'Overblik', icon: LayoutGrid }] },
-  { label: 'Deltagere', items: [{ id: 'applications', name: 'Ansøgninger', icon: Inbox }, { id: 'answers', name: 'Svar', icon: BarChart3 }, { id: 'groups', name: 'Grupper', icon: Users }] },
-  { label: 'Formular', items: [
-    { id: 'builder', name: 'Formularbygger', icon: GitBranch },
-    { id: 'completion', name: 'Kvitteringer', icon: ArrowDownToLine },
-    { id: 'waiting', name: 'Ventelister', icon: ClipboardList },
-  ] },
-  { label: '', items: [{ id: 'settings', name: 'Indstillinger', icon: Settings2 }] },
-] as const;
-const tabs = navigation.flatMap(section => [...section.items]);
 const fallbackSite: Site = { live_version: null, accepting: false, retention_days: 365, session_hours: 24 };
 const fallbackSeason = { year: 2027, starts_on: null, minor: 'open', adult: 'open' } as const;
 
@@ -76,36 +66,19 @@ function Login() {
   </section></main>;
 }
 
-function AdminNavigation({ page, email, close }: { page: string; email: string; close?: () => void }) {
-  return <>
-    <nav className="admin-nav" aria-label="Administration">{navigation.map(section => <div className="nav-section" key={section.items[0].id}>
-      {section.label && <p>{section.label}</p>}
-      {section.items.map(tab => <a key={tab.id} href={'#/admin/' + tab.id} aria-current={tab.id === page ? 'page' : undefined} aria-label={tab.name} title={tab.name} onClick={close}>
-        <tab.icon size={18} aria-hidden /><span>{tab.name}</span></a>)}
-    </div>)}</nav>
-    <div className="sidebar-footer">
-      <a href="./" target="_blank" rel="noreferrer" aria-label="Offentlig formular" title="Offentlig formular"><ArrowUpRight size={18} aria-hidden /><span>Offentlig formular</span></a>
-      <div className="sidebar-account">
-        <div className="avatar" aria-hidden>{email.slice(0, 2).toUpperCase() || 'BB'}</div>
-        <small title={email}>{email}</small>
-        <button type="button" className="icon-btn" onClick={() => void db.auth.signOut()} aria-label="Log ud" title="Log ud"><LogOut size={17} aria-hidden /></button>
-      </div>
-    </div>
-  </>;
-}
-
 function Workspace({ route, email }: { route: string; email: string }) {
   const [revision, bump] = useState(0);
   const [requestedYear, setYear] = useState(() => Number(localStorage.getItem('busbuds-admin-year')) || 2027);
   const [temporaryYear, setTemporaryYear] = useState<number>();
   const [builderVisit, resetBuilder] = useState(0);
   const builderDirty = useRef(false);
-  const [folded, setFolded] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [newYearRequest, requestNewYear] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const refresh = () => bump(value => value + 1);
   const rawPage = route.split('?')[0].split('/')[2];
   const id = route.split('?')[0].split('/')[3];
-  const page = tabs.find(item => item.id === rawPage) ?? tabs[0];
+  const page = pages.find(item => item.id === rawPage) ?? pages[0];
   const editingForm = page.id === 'builder' || page.id === 'completion';
   const query = new URLSearchParams(route.split('?')[1] ?? '');
   const validId = /^[a-f0-9-]{36}$/i;
@@ -133,10 +106,20 @@ function Workspace({ route, email }: { route: string; email: string }) {
     window.scrollTo(0, 0);
   }, [route]);
   useEffect(() => {
-    const update = () => setFolded(current => current ? window.scrollY > 8 : window.scrollY > 56);
-    update();
-    window.addEventListener('scroll', update, { passive: true });
-    return () => window.removeEventListener('scroll', update);
+    // The header slides away while you scroll down and returns when you scroll up or point at the top edge.
+    let last = window.scrollY;
+    const busy = () => Boolean(document.querySelector('.admin-header:hover, .admin-header :focus-visible, .admin-header .popover.is-open'));
+    const scroll = () => {
+      const y = window.scrollY;
+      if (y < 72) setHidden(false);
+      else if (y > last + 6 && !busy()) setHidden(true);
+      else if (y < last - 6) setHidden(false);
+      if (Math.abs(y - last) > 6) last = y;
+    };
+    const pointer = (event: PointerEvent) => { if (event.clientY < 24) setHidden(false); };
+    window.addEventListener('scroll', scroll, { passive: true });
+    window.addEventListener('pointermove', pointer, { passive: true });
+    return () => { window.removeEventListener('scroll', scroll); window.removeEventListener('pointermove', pointer); };
   }, []);
   useEffect(() => {
     if (!drawer) return;
@@ -146,43 +129,40 @@ function Workspace({ route, email }: { route: string; email: string }) {
     return () => desktop.removeEventListener('change', closeOnDesktop);
   }, [drawer]);
 
-  const yearSelect = <label className="year-select"><span>Festivalår</span><select aria-label="Festivalår" value={editingForm && temporaryYear ? temporaryYear : season.year} onChange={event => {
-    if (editingForm && builderDirty.current && !window.confirm('Skift festivalår, og kassér de ændringer, du ikke har gemt?')) return;
+  const live = versions.find(item => item.id === site.live_version);
+  const yearInfo: YearInfo[] = years.map(year => {
+    const own = versions.filter(item => item.season_year === year);
+    const release = own.filter(item => item.published_at).sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!))[0];
+    const draft = own.some(item => !item.published_at && !item.archived_at);
+    return { year, live: live?.season_year === year,
+      status: release ? 'Udgivet ' + date(release.published_at!).split(',')[0] + (draft ? ' · med ændringer i kladde' : '') : draft ? 'Kladde, ikke udgivet' : 'Ingen formular endnu' };
+  });
+  if (editingForm && temporaryYear && !years.includes(temporaryYear)) yearInfo.unshift({ year: temporaryYear, status: 'Ny kladde, ikke gemt', unsaved: true });
+  const leaveForm = () => !(editingForm && builderDirty.current && !window.confirm('Skift festivalår, og kassér de ændringer, du ikke har gemt?'));
+  const yearMenu = <YearMenu current={editingForm && temporaryYear ? temporaryYear : season.year} years={yearInfo} onSelect={year => {
+    if (!leaveForm()) return;
     setTemporaryYear(undefined);
     if (editingForm) resetBuilder(value => value + 1);
-    selectYear(Number(event.target.value));
+    selectYear(year);
     if (page.id === 'applications' && (id || query.has('group'))) location.hash = '#/admin/applications';
-  }}>{years.map(year => <option key={year} value={year}>{year}</option>)}
-    {editingForm && temporaryYear && !years.includes(temporaryYear) && <option value={temporaryYear}>{temporaryYear} (kladde)</option>}
-  </select></label>;
+  }} onCreate={() => {
+    requestNewYear(true);
+    if (page.id !== 'builder') location.hash = '#/admin/builder';
+  }} />;
 
-  return <div className={'admin-shell' + (folded ? ' is-folded' : '')}>
-    <header className="admin-header">
-      <div className="admin-header-inner">
-        <button className="icon-btn mobile-menu" type="button" aria-label="Åbn navigation" aria-haspopup="dialog" onClick={() => setDrawer(true)}><Menu size={22} /></button>
-        <a href="#/admin" className="header-brand" aria-label="Busbuds overblik"><Brand /></a>
-        <nav className="top-nav" aria-label="Administration">{navigation.map((section, index) => <div className="top-nav-group" key={section.items[0].id}>
-          {index > 0 && <span className="top-nav-divider" aria-hidden />}
-          {section.items.map(tab => <a key={tab.id} href={'#/admin/' + tab.id} aria-current={tab.id === page.id ? 'page' : undefined} title={tab.name}>
-            <tab.icon size={17} aria-hidden /><span>{tab.name}</span></a>)}
-        </div>)}</nav>
-        <span className="mobile-title">{page.name}</span>
-        <div className="header-tools">
-          {data && <a className="intake-pill" href="#/admin/waiting" title="Åbning og ventelister"><span className={'status-dot' + (site.accepting ? ' is-open' : '')} /><span>{site.accepting ? 'Åben for ansøgninger' : 'Lukket for ansøgninger'}</span></a>}
-          {yearSelect}
-          <a className="header-icon" href="./" target="_blank" rel="noreferrer" aria-label="Offentlig formular" title="Offentlig formular"><ArrowUpRight size={18} aria-hidden /></a>
-          <div className="header-account">
-            <span className="avatar" title={email} aria-hidden>{email.slice(0, 2).toUpperCase() || 'BB'}</span>
-            <button type="button" className="header-icon" onClick={() => void db.auth.signOut()} aria-label="Log ud" title="Log ud"><LogOut size={17} aria-hidden /></button>
-          </div>
-        </div>
-      </div>
-    </header>
+  return <div className={'admin-shell' + (hidden && !drawer ? ' header-hidden' : '')}>
+    <AdminHeader page={page.id} email={email} year={yearMenu} onMenu={() => setDrawer(true)} signOut={() => void db.auth.signOut()} />
     {drawer && <Dialog title="Busbuds" className="admin-drawer" close={() => setDrawer(false)}>
-      <AdminNavigation page={page.id} email={email} close={() => setDrawer(false)} />
+      <DrawerNavigation page={page.id} close={() => setDrawer(false)} />
+      <div className="sidebar-footer">
+        <a href="./" target="_blank" rel="noreferrer"><ArrowUpRight size={18} aria-hidden /><span>Åbn ansøgningsformularen</span></a>
+        <div className="sidebar-account"><div className="avatar" aria-hidden>{email.slice(0, 2).toUpperCase() || 'BB'}</div><small title={email}>{email}</small>
+          <button type="button" className="button secondary small" onClick={() => void db.auth.signOut()}>Log ud</button></div>
+      </div>
     </Dialog>}
     <div className="admin-main">
       <main className="workspace">
+        <SubNav page={page.id} />
         {error ? <Notice error>{error}</Notice> : loading && !data ? <Empty title="Henter administrationen…" /> : (() => {
           switch (page.id) {
             case 'overview': return <Overview key={season.year} season={season} site={site} liveYear={liveYear} counter={revision} />;
@@ -196,7 +176,8 @@ function Workspace({ route, email }: { route: string; email: string }) {
             case 'groups': return <Groups key={season.year} year={season.year} revision={revision} refresh={refresh} />;
             case 'builder': case 'completion': return <Builder key={page.id + builderVisit} versions={versions} site={site} season={season.year}
               seasons={data?.seasons ?? []} mode={page.id} refresh={refresh} selectYear={selectYear}
-              onDirty={markBuilderDirty} onTemporaryYear={setTemporaryYear} />;
+              onDirty={markBuilderDirty} onTemporaryYear={setTemporaryYear}
+              newYearRequest={newYearRequest} onNewYearHandled={() => requestNewYear(false)} />;
             case 'settings': return <SiteSettings site={site} versions={versions} season={season} refresh={refresh} />;
           }
         })()}

@@ -1,6 +1,8 @@
 import { db } from './db';
+import { downloadAnswers, fileSafe } from './exportAnswers';
+import { EditApplication } from './EditApplication';
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Pencil, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { displayValue } from '../PublicForm';
 import {
   calendarDate, categoryLabel, date, download, exportCsv, outcomeLabel, statusLabel, statuses, unwrap,
@@ -104,7 +106,7 @@ export default function Applications({ year, revision, versions, group, refresh 
     }
     select(next);
   }
-  async function exportRows() {
+  async function exportRows(everything = false) {
     await action.run(async () => {
       const ids = selection.size ? [...selection] : undefined;
       const all: Application[] = [];
@@ -113,14 +115,20 @@ export default function Applications({ year, revision, versions, group, refresh 
         all.push(...batch.rows);
         if (!batch.rows.length || all.length >= batch.total) break;
       }
-      exportCsv('busbuds-ansogninger-' + year + '.csv', ['Reference', ...visibleColumns.map(item => item.label)],
+      if (everything) downloadAnswers('busbuds-alle-svar-' + year + '.csv', all, versions, year);
+      else exportCsv('busbuds-ansogninger-' + year + '.csv', ['Reference', ...visibleColumns.map(item => item.label)],
         all.map(item => [item.reference, ...visibleColumns.map(col => col.csv(item))]));
       return true;
     }, 'CSV-filen er klar.');
   }
   return <>
     <div className="page-heading"><div><h1>Ansøgninger</h1><p>Søg, filtrér og behandl ansøgere fra {year}.</p></div>
-      <button className="button secondary" onClick={() => void exportRows()} disabled={!count || action.busy}><Download size={17} />{selection.size ? 'Eksportér valgte' : 'Eksportér CSV'}</button>
+      <div className="inline wrap">
+        <button className="button secondary" onClick={() => void exportRows()} disabled={!count || action.busy}
+          title="De kolonner, der vises i tabellen"><Download size={17} />{selection.size ? 'Eksportér valgte' : 'Eksportér tabel (CSV)'}</button>
+        <button className="button secondary" onClick={() => void exportRows(true)} disabled={!count || action.busy}
+          title="Alle spørgsmål og svar, én række pr. ansøger"><Download size={17} />{selection.size ? 'Alle svar for valgte (CSV)' : 'Alle svar (CSV)'}</button>
+      </div>
     </div>
     {action.feedback()}{error && <Notice error>{error}</Notice>}
     <section className="panel application-table">
@@ -250,6 +258,7 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
   const [note, setNote] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [section, setSection] = useState<'answers' | 'notes' | 'history'>('answers');
+  const [editing, setEditing] = useState(false);
   const action = useAction(refresh);
   const { data, error, loading } = useQuery(async () => {
     const [application, notes, history] = await Promise.all([
@@ -268,6 +277,9 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
   return <>
     <a className="text-link back-link" href="#/admin/applications"><ArrowLeft size={16} />Ansøgninger</a>
     <div className="page-heading"><div><h1>{item.full_name}</h1><p>{item.reference} · {date(item.created_at)}</p></div>
+      <div className="inline wrap">
+      <button className="button secondary" onClick={() => downloadAnswers(fileSafe(item.full_name) + '-' + item.reference + '.csv', [item], version ? [version] : [], item.season_year)}>
+        <Download size={16} aria-hidden />Download CSV</button>
       <details className="record-actions"><summary className="button secondary">Flere handlinger <ChevronDown size={16} aria-hidden /></summary>
       <div className="panel"><button className="button secondary" onClick={() => download(item.reference + '.json', JSON.stringify({
         reference: item.reference, year: item.season_year, version: item.version_id, name: item.full_name, email: item.email, phone: item.phone, age: item.age, birthDate: item.birth_date, ageToday: item.age_today,
@@ -277,6 +289,7 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
         ])), rawAnswers: item.answers, originalOutcome: item.outcome, status: item.status, submitted: item.created_at, notes, history,
       }, null, 2), 'application/json')}><Download size={16} />Eksportér persondata</button>
       <button className="button danger" onClick={() => setConfirm(true)}><Trash2 size={16} />Slet ansøgning</button></div></details>
+      </div>
     </div>
     {!confirm && action.feedback()}
     <div className="detail-grid applicant-detail">
@@ -306,8 +319,11 @@ export function ApplicationDetail({ id, revision, refresh }: { id: string; revis
           <button type="button" aria-pressed={section === 'notes'} onClick={() => setSection('notes')}>Noter {notes.length > 0 && <span>{notes.length}</span>}</button>
           <button type="button" aria-pressed={section === 'history'} onClick={() => setSection('history')}>Historik</button>
         </div>
-        {section === 'answers' && <div className="detail-panel"><h2>Indsendte svar</h2>
-        {version && answers.length ? <dl className="answer-list">{answers.map(step => <div key={step.id}>
+        {section === 'answers' && <div className="detail-panel">
+          <div className="section-heading"><h2>{editing ? 'Ret ansøgningen' : 'Indsendte svar'}</h2>
+            {!editing && <button type="button" className="button secondary small" onClick={() => setEditing(true)}><Pencil size={15} aria-hidden />Ret svar</button>}</div>
+        {editing ? <EditApplication item={item} version={version} cancel={() => setEditing(false)} done={() => { setEditing(false); refresh(); }} />
+          : version && answers.length ? <dl className="answer-list">{answers.map(step => <div key={step.id}>
           <dt>{say(step.title, item.language)}</dt><dd>{displayValue(step, item.answers[step.id], version.config, item.language)}</dd>
         </div>)}</dl> : <p className="muted">Ingen svar at vise.</p>}
         </div>}
